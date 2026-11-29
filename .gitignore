@@ -13,13 +13,21 @@ src/*.so
 src/*.dll
 *-test-local.log
 
+# Local R session and environment files
+.Rprofile
+.Renviron
+
+# Local AI agent configurations and notes
+.claude/
+.codex/
+.agents/
+/CLAUDE.md
+/AGENTS.md
+
 # Local planning documents
 /*-plan.md
 /PLAN.md
 /PLANS.md
-.claude/
-.codex/
-.agents/
 
 # Local causal SEM validation scripts and output
 /data-raw/causal-sem/

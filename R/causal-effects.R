@@ -21,7 +21,7 @@
 #' difference. For mediation, the direct effect adjusts both groups at the
 #' same weighted baseline and mediator means. The total effect integrates the
 #' mediator regression at the weighted baseline mean. The indirect effect is
-#' ATE minus ADE. These effects use the definitions in the SEM study.
+#' ATE minus ADE.
 #'
 #' @return A data frame with effect summaries, or a `posterior::draws_array`
 #'   when `summary = FALSE`. Attributes record the scale and target weights.

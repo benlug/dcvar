@@ -2,9 +2,6 @@
 // K discrete hidden states with fixed correlation per state
 // Forward algorithm to marginalize discrete states
 // Same VAR(1) + Gaussian copula observation model as DC-VAR
-//
-// Author: Research Implementation
-// Date: 2026
 
 functions {
 #include functions/var_residuals.stan

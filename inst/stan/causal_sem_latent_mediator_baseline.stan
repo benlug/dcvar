@@ -1,4 +1,4 @@
-// Study 3B measures the mediator baseline with three ordinal items.
+// Latent baseline-mediator model with three ordinal probit indicators.
 
 functions {
 #include functions/causal_measurement.stan

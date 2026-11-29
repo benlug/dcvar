@@ -1,8 +1,6 @@
 // Constant Copula VAR Model
 // VAR(1) with time-invariant Gaussian copula dependence (single fixed rho)
 // Baseline model for comparison against the time-varying DC-VAR
-// Author: Working implementation for research project
-// Date: 2026
 
 functions {
 #include functions/gaussian_copula.stan

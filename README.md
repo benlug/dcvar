@@ -8,201 +8,156 @@
 [![License: GPL v3+](https://img.shields.io/badge/License-GPL%20v3%2B-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.en.html)
 <!-- badges: end -->
 
-dcvar fits Bayesian copula vector autoregressions of order one for bivariate
-time series. The modelling idea is to keep two questions separate: how each
-series is distributed on its own, and how the two series move together. A
-copula carries the dependence, so each margin may follow its own distribution
-while a single association parameter describes how the series are coupled at a
-given time.
+`dcvar` estimates Bayesian copula vector autoregressive models of order one for
+bivariate time series. Each specification decomposes the joint innovation
+density into univariate marginal distributions and a copula governing
+contemporaneous dependence. The marginal innovations may follow normal, shifted
+exponential, skew-normal, or shifted gamma distributions, either homogeneously
+or with distinct families across series, while a Gaussian copula (or a Clayton
+copula in the time-invariant baseline) parameterizes cross-sectional
+association. Posterior inference is performed via Hamiltonian Monte Carlo in
+[Stan](https://mc-stan.org/) through [`rstan`](https://mc-stan.org/rstan/) or
+[`cmdstanr`](https://mc-stan.org/cmdstanr/).
 
-The conditional mean follows a first-order vector autoregression, so each
-series depends on the recent past of both. The innovations are joined by a
-Gaussian copula, with a Clayton copula also available for the constant
-baseline. The association can be held constant, allowed to drift smoothly as a
-random walk, allowed to switch between latent regimes, or expressed as a
-function of covariates. In the dynamic model the autoregressive coefficients
-and the innovation scales may vary over time as well; in the HMM model, the
-regime can also govern the intercepts, autoregressive coefficients, innovation
-scales, and marginal families. Everything is estimated in a fully Bayesian way
-through [Stan](https://mc-stan.org/), which returns posterior distributions for
-all quantities.
-
-Two further families, a multilevel version for panel data and a
-structural-equation version for latent processes, are provided as experimental
-extensions.
-
-The package also fits four Bayesian causal SEM models for independent persons.
-These models use two treatment groups and three ordinal indicators for one
-latent covariate, outcome, mediator, or mediator baseline.
+Across the time-series specifications, copula dependence can be held constant,
+modeled as a Gaussian random walk on the Fisher z scale, governed by a discrete
+Markov chain, or regressed on observed covariates, with hierarchical panel and
+latent-process extensions available for multi-unit and measurement-error
+settings. In addition, the package provides cross-sectional two-group Bayesian
+structural equation models with ordinal probit indicators for estimating
+average, conditional, direct, and indirect treatment effects.
 
 ## Installation
 
-dcvar uses [`rstan`](https://mc-stan.org/rstan/) as its default backend.
-
-Install dcvar from CRAN:
+Install the CRAN release or the development version from GitHub:
 
 ```r
 install.packages("dcvar")
-```
 
-For the development version:
-
-```r
-install.packages("remotes")
+# Development version
 remotes::install_github("benlug/dcvar")
 ```
 
-Optionally, you can use [`cmdstanr`](https://mc-stan.org/cmdstanr/) as an
-alternative backend:
+`rstan` is the default backend. Optional support for `cmdstanr` and skew-normal
+simulation/utilities can be installed via:
 
 ```r
-install.packages(
-  "cmdstanr",
-  repos = c("https://stan-dev.r-universe.dev", getOption("repos"))
-)
+install.packages("cmdstanr", repos = c("https://stan-dev.r-universe.dev", getOption("repos")))
 cmdstanr::install_cmdstan()
-```
-
-For skew-normal margins, install `sn`:
-
-```r
 install.packages("sn")
 ```
 
 ## Example
 
-The example below simulates a bivariate series whose association declines over
-time, fits the dynamic copula model, and compares it with the regime-switching
-and constant-association alternatives by cross-validation.
-
 ```r
 library(dcvar)
 
-# simulate data with decreasing coupling
 sim <- simulate_dcvar(
   n_time = 150,
-  rho_trajectory = rho_decreasing(150, rho_start = 0.7, rho_end = 0.3)
+  rho_trajectory = rho_decreasing(150, rho_start = 0.7, rho_end = 0.3),
+  seed = 42
 )
 
-# fit the DC-VAR model
-fit <- dcvar(sim$Y_df, vars = c("y1", "y2"))
-
-# inspect results
-summary(fit)
-plot_rho(fit, true_rho = sim$true_params$rho)
-
-# compare models via leave-one-out cross-validation
+fit_dc  <- dcvar(sim$Y_df, vars = c("y1", "y2"))
 fit_hmm <- dcvar_hmm(sim$Y_df, vars = c("y1", "y2"), K = 2)
 fit_con <- dcvar_constant(sim$Y_df, vars = c("y1", "y2"))
-dcvar_compare(dcvar = fit, hmm = fit_hmm, constant = fit_con)
+
+summary(fit_dc)
+plot_rho(fit_dc, true_rho = sim$true_params$rho)
+dcvar_compare(dcvar = fit_dc, hmm = fit_hmm, constant = fit_con)
 ```
 
-## Models
+## Model Specifications
 
-The core models differ in how dependence, marginal distributions, and the
-vector-autoregressive mean are allowed to change over time.
-
-| Model | Function | Association over time | Status |
+| Function | Structure | Dependence and dynamics | Scope |
 | --- | --- | --- | --- |
-| DC-VAR | `dcvar()` | Drifts smoothly as a random walk on the Fisher z scale; the autoregressive coefficients and innovation scales may also drift | Core |
-| HMM Copula | `dcvar_hmm()` | Switches between K latent regimes | Core |
-| Constant Copula | `dcvar_constant()` | Held constant (Gaussian or Clayton) | Core |
-| Covariate DC-VAR | `dcvar_covariate()` | A function of observed covariates on the Fisher z scale | Core |
-| Multilevel | `dcvar_multilevel()` | Series-specific autoregressive coefficients across many units | Experimental |
-| SEM | `dcvar_sem()` | Latent processes measured by observed indicators | Experimental |
+| `dcvar()` | Single-series VAR(1) | Fisher z random-walk correlation; optional random-walk VAR slopes and scales | Core |
+| `dcvar_hmm()` | Markov-switching VAR(1) | K-state regime switching in copula correlation, optionally in intercepts, slopes, scales, and margins | Core |
+| `dcvar_constant()` | Single-series VAR(1) | Time-invariant Gaussian or Clayton copula | Core |
+| `dcvar_covariate()` | Single-series VAR(1) | Fisher z correlation regressed on observed covariates, with optional residual drift | Core |
+| `dcvar_multilevel()` | Hierarchical panel VAR(1) | Unit-specific random VAR slopes, global copula correlation, optional shared time drift | Experimental |
+| `dcvar_sem()` | Latent VAR(1) | Fixed-loading measurement model or observed-score baseline; optional latent time drift | Experimental |
+| `dcvar_causal_sem()` | Cross-sectional two-group SEM | Ordinal probit measurement with group-specific structural paths and variances | Core |
 
-Because the copula keeps the margins separate from the dependence, every model
-accepts per-variable margins. Pass a length-two vector such as
-`margins = c("normal", "exponential")` to let each series follow a different
-marginal family. The single-level models `dcvar()`, `dcvar_hmm()`, and
-`dcvar_constant()` with a Gaussian copula support all four families (normal,
-exponential, skew-normal, and gamma), used on their own or in combination.
-`dcvar_multilevel()` and `dcvar_sem()` support all four families as a single
-family or in combination.
-`dcvar_constant(copula = "clayton")` provides a Clayton-copula baseline with
-normal or mixed margins.
+### Marginal families
 
-In `dcvar()`, the association always evolves over time. Setting `tv_phi = TRUE`
-additionally lets the autoregressive coefficients drift as random walks, and
-`tv_sigma = TRUE` lets the innovation scales drift. `tv_phi` also accepts
-`"ar"` or `"cross"` to let only the autoregressive or only the cross-lagged
-coefficients vary. With both options off, the model reduces to the
-constant-coefficient dynamic copula.
+Because the copula separates marginal behavior from cross-series association,
+`dcvar()`, `dcvar_hmm()`, `dcvar_constant(copula = "gaussian")`,
+`dcvar_multilevel()`, and `dcvar_sem()` accept `"normal"`, `"exponential"`,
+`"skew_normal"`, and `"gamma"` either as a scalar or as a length-two vector
+such as `margins = c("normal", "exponential")`. Exponential and gamma margins
+require a `skew_direction` vector (`1` for right-skewed, `-1` for left-skewed).
+`dcvar_constant(copula = "clayton")` supports normal and mixed margins;
+`dcvar_covariate()` assumes normal margins.
 
-In `dcvar_hmm()`, `switch = "rho"` gives the classic regime-switching copula
-model, where only the copula correlation changes by latent state. Passing
-components such as `switch = c("rho", "mu", "phi", "sigma")` fits a fuller
-Markov-switching VAR(1). The HMM can also use state-specific marginal families
-by passing a length-`K` list to `margins`; `hmm_state_params()` extracts the
-effective state-specific intercepts, VAR matrices, scale parameters, and
-families.
+### Time-varying parameters and regime switching
 
-## Estimation and checks
+In `dcvar()`, `tv_phi` (`TRUE`, `"ar"`, `"cross"`, or explicit coefficient
+names such as `c("phi11", "phi22")`) introduces non-centered random walks on
+selected VAR(1) slopes, and `tv_sigma = TRUE` introduces log-scale random walks
+(or a smooth softplus barrier for shifted exponential and gamma margins) on the
+innovation scales. Analogous `tv_phi` and `tv_sigma` specifications are
+available in `dcvar_multilevel()` as shared population drifts around
+unit-specific random baselines and in `dcvar_sem(method = "indicator")` alongside
+Fisher z correlation drift.
 
-Fitted and one-step-ahead predicted values are available for the time-series
-models. For multilevel fits these are specific to each unit; for
-structural-equation fits they cover both the latent states (`type = "link"`)
-and the observed indicators (`type = "response"`).
+In `dcvar_hmm()`, the default `switch = "rho"` restricts regime switching to
+the ordered state correlations, whereas passing subsets of
+`c("rho", "mu", "phi", "sigma")` or a length-K list of `margins` estimates a
+fuller Markov-switching VAR(1); `hmm_state_params()` extracts the resulting
+regime-specific parameters.
 
-Leave-one-out cross-validation through `loo()` is available for the
-single-level fits, the covariate fits, the multilevel fits, and the naive
-structural-equation score fits, and `dcvar_compare()` places several fits on a
-common predictive scale. Comparisons that mix model families whose pointwise
-predictive densities are not on the same footing are flagged with a warning.
+### Causal SEM with ordinal indicators
 
-Residual checks based on the probability integral transform, `pit_values()` and
-`pit_test()`, are provided for the single-level models. They use posterior
-means and are best read as heuristic checks rather than exact calibration
-tests. Posterior predictive checks through `plot_ppc()` are available for
-normal and exponential margins; gamma and skew-normal fits do not yet store
-replicated residuals on the observed margin scale.
-
-The package also includes a constant Clayton-copula baseline, a multilevel
-model with exponential margins, and naive structural-equation score models that
-were used in the accompanying simulation studies.
-
-## Bayesian causal SEM
-
-`dcvar_causal_sem()` fits the four causal models from the ordinal SEM study.
-Each model uses an ordinal probit measurement model and normal structural
-errors. The models estimate shared loadings and thresholds. They allow
-treatment-specific paths, structural variances, and item residual SDs.
+`dcvar_causal_sem()` fits two-group structural equation models in which a
+latent covariate (`"latent_covariate"`), latent outcome (`"latent_outcome"`),
+post-treatment mediator (`"latent_mediator"`), or baseline mediator
+(`"latent_mediator_baseline"`) is measured by three ordinal probit indicators
+with shared loadings and thresholds across groups and free treated-group item
+residual standard deviations:
 
 ```r
-sim <- simulate_dcvar_causal_sem(
-  n = c(100, 100), model = "latent_mediator", seed = 42
-)
-fit <- do.call(dcvar_causal_sem, c(sim$args, list(seed = 42)))
-causal_effects(fit)
-dcvar_diagnostics(fit)
+sim_sem <- simulate_dcvar_causal_sem(n = c(100, 100), model = "latent_mediator", seed = 42)
+fit_sem <- do.call(dcvar_causal_sem, c(sim_sem$args, list(seed = 42)))
+causal_effects(fit_sem)
 ```
 
-The model choices are `"latent_covariate"`, `"latent_outcome"`,
-`"latent_mediator"`, and `"latent_mediator_baseline"`. `causal_effects()`
-calculates the study's effects for every posterior draw. The default target
-weights are equal across groups. `predict()` generates replicated outcomes
-and ordinal indicators with new person factors. The
-[causal SEM vignette](vignettes/causal-sem.Rmd) explains roles, factor scales,
-priors, target weights, and the direct effect definition.
+`causal_effects()` evaluates posterior draws and summaries of the average
+treatment effect, treatment-covariate interaction, average direct effect, and
+average indirect effect under user-specified `target_weights`.
 
-## Documentation
+## Inference, Diagnostics, and Model Comparison
 
-- Getting started vignette: [vignettes/getting-started.Rmd](vignettes/getting-started.Rmd)
-- Model comparison vignette: [vignettes/model-comparison.Rmd](vignettes/model-comparison.Rmd)
-- Simulation tools vignette: [vignettes/simulation-tools.Rmd](vignettes/simulation-tools.Rmd)
-- Causal SEM vignette: [vignettes/causal-sem.Rmd](vignettes/causal-sem.Rmd)
-- Full Quarto walkthrough: [vignettes/dcvar-walkthrough.qmd](https://github.com/benlug/dcvar/blob/main/vignettes/dcvar-walkthrough.qmd)
-- Source code and issue tracker: <https://github.com/benlug/dcvar>
+Posterior summaries and draws are accessed via `summary()`, `coef()`,
+`var_params()`, `rho_trajectory()`, `phi_trajectory()`, `sigma_trajectory()`,
+`dependence_summary()`, `draws()`, and `as.data.frame()`. One-step-ahead
+`fitted()` and `predict()` methods are provided for the time-series classes
+(unit-specific for multilevel models; on the latent `"link"` or indicator
+`"response"` scale for `dcvar_sem()`), while `predict()` on
+`dcvar_causal_sem_fit` objects simulates replicated outcomes and ordinal
+indicators integrating over new person factors.
 
-## Citation
+`dcvar_diagnostics()` reports split-Rhat, bulk and tail effective sample sizes,
+divergent transitions, tree-depth saturations, and E-BFMI. Heuristic residual
+checks via posterior-mean probability integral transforms (`pit_values()`,
+`pit_test()`) are available for single-level models, and posterior predictive
+density overlays (`plot_ppc()`) are supported for normal and exponential
+margins. For constant copula-VAR fits under skewed margins,
+`applicability_check()` screens for boundary point masses and autoregressive
+dynamics collapse against an OLS VAR(1) anchor.
 
-If you use dcvar in your work, cite it with:
+Approximate leave-one-out cross-validation via `loo()` and `dcvar_compare()` is
+implemented for single-level, covariate, multilevel, and naive-score SEM fits;
+comparisons that combine state-marginalized likelihoods with latent-conditioned
+likelihoods emit a diagnostic warning.
 
-```r
-citation("dcvar")
-```
+## Documentation and Citation
 
-## Getting Help
-
-- Report bugs or request features at <https://github.com/benlug/dcvar/issues>
-- For usage questions, include a minimal reproducible example when possible
+- Vignettes: [Getting started](vignettes/getting-started.Rmd),
+  [Model comparison](vignettes/model-comparison.Rmd),
+  [Simulation tools](vignettes/simulation-tools.Rmd), and
+  [Bayesian causal SEM](vignettes/causal-sem.Rmd)
+- End-to-end Quarto walkthrough:
+  [vignettes/dcvar-walkthrough.qmd](https://github.com/benlug/dcvar/blob/main/vignettes/dcvar-walkthrough.qmd)
+- Package citation: `citation("dcvar")`
+- Bug reports and feature requests: <https://github.com/benlug/dcvar/issues>

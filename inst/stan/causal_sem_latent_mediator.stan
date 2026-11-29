@@ -1,4 +1,4 @@
-// Study 3A measures the mediator with three ordinal items.
+// Latent mediator model with three ordinal probit indicators.
 
 functions {
 #include functions/causal_measurement.stan

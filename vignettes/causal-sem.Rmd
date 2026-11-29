@@ -23,10 +23,10 @@ groups and one latent variable with three ordinal indicators.
 | `latent_mediator` | Mediator after treatment | ATE, ADE, and AIE |
 | `latent_mediator_baseline` | Mediator before treatment | ATE, ADE, and AIE |
 
-ATE is the average treatment effect. ADE is the average direct effect under
-the adjustment used in the SEM study. AIE is ATE minus ADE. A causal
-interpretation requires the assumptions of the study design. The Bayes
-estimator does not establish those assumptions from the data.
+ATE is the average treatment effect. ADE is the average direct effect evaluated
+at the weighted baseline and mediator means. AIE is ATE minus ADE. A causal
+interpretation requires the identifying assumptions of the research design.
+The Bayes estimator does not establish those assumptions from the data.
 
 ## Fit the four models
 
@@ -105,8 +105,8 @@ unit. `coef()` and parameter summaries use the internal model scale.
 ## Define the target population
 
 The default target weights are `c(0.5, 0.5)`. They assign equal weight to the
-control and treatment populations. This target matches the balanced study
-design. It need not match the sample proportions in another data set.
+control and treatment populations, corresponding to a balanced two-group
+design. They need not match the sample proportions in a given data set.
 
 ```{r effects, eval=FALSE}
 fit <- fits$latent_covariate
@@ -182,9 +182,8 @@ covariate and the outcome.
 joint response patterns with the observed data. The current prediction method
 uses the fit data. It does not accept new persons.
 
-The four models assume normal structural distributions. Copulas in the
-original study generate data for tests of misspecification. They are not extra
-likelihood options in this interface. Development scripts in
-`data-raw/causal-sem` run calibration, recovery, and a separate VITA pilot.
-A future LOO method must integrate out the person factor for each complete
-person. Conditional item likelihoods are not a substitute for that calculation.
+The four models assume normal structural distributions; non-normal or
+copula-based structural errors are not extra likelihood options in this
+interface. A future LOO method would need to integrate out the person factor
+for each complete observation, as conditional item likelihoods are not a
+substitute for that marginal calculation.

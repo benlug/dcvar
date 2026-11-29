@@ -1,4 +1,4 @@
-// Study 1 measures a latent covariate with three ordinal items.
+// Latent covariate model with three ordinal probit indicators.
 
 functions {
 #include functions/causal_measurement.stan

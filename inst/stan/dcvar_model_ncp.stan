@@ -1,8 +1,6 @@
 // Dynamic Copula VAR Model (DC-VAR) - Non-Centered Parameterization
 // Time-varying Gaussian copula dependence with constant VAR coefficients
 // Uses non-centered parameterization to avoid funnel geometry and divergences
-// Author: Working implementation for research project
-// Date: 2026
 
 functions {
 #include functions/gaussian_copula.stan

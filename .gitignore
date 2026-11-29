@@ -13,14 +13,24 @@ src/*.so
 src/*.dll
 *-test-local.log
 
+# Local R session and environment files
+.Rprofile
+.Renviron
+
+# Local AI agent configurations and notes
+.claude/
+.codex/
+.agents/
+/CLAUDE.md
+/AGENTS.md
+
 # Local planning documents
 /*-plan.md
 /PLAN.md
 /PLANS.md
-/.codex/plans/
 
-# Local causal SEM validation output
-/data-raw/causal-sem/results/
+# Local causal SEM validation scripts and output
+/data-raw/causal-sem/
 
 # CmdStan in-place compilation artifacts left beside bundled .stan sources
 # (a standalone cmdstan_model() compile drops an extensionless executable and

@@ -1,4 +1,4 @@
-// Study 2 measures a latent outcome with three ordinal items.
+// Latent outcome model with three ordinal probit indicators.
 
 functions {
 #include functions/causal_measurement.stan

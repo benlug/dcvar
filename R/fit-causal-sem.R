@@ -1,6 +1,6 @@
 #' Fit a Bayesian causal SEM with ordinal indicators
 #'
-#' Fits one of four models from the SEM causal effects study. Each model has
+#' Fits one of four Bayesian causal structural equation models. Each model has
 #' two treatment groups and one factor with three ordinal indicators. The
 #' models use normal structural errors and an ordinal probit measurement model.
 #'
@@ -32,9 +32,9 @@
 #'
 #' Treatment slopes and structural variances can differ across groups.
 #' [causal_effects()] computes effects for each joint posterior draw. The
-#' direct effect follows the paper's adjustment at the pooled mediator mean.
-#' It is not a natural direct effect. A causal interpretation requires the
-#' assumptions that identify the effects in the study design.
+#' direct effect evaluates both groups at the weighted baseline and mediator
+#' means. It is not a natural direct effect. A causal interpretation requires
+#' the identifying assumptions of the research design.
 #'
 #' `prior_only = TRUE` omits all observed likelihood terms. Predictive draws
 #' still condition on supplied manifest predictors where the model uses them.

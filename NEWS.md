@@ -1,3 +1,42 @@
+# dcvar 0.11.0
+
+## S3 methods and diagnostics
+
+- Added `as.data.frame.dcvar_causal_sem_fit()` and `loo.dcvar_causal_sem_fit()`
+  for consistency across fit classes (`loo()` aborts with an explicit explanation
+  for latent-factor ordinal SEM likelihoods).
+- Extended `plot_diagnostics()` to `dcvar_multilevel_tv_fit`,
+  `dcvar_sem_tv_fit`, and `dcvar_causal_sem_fit`, and scoped `mcmc_rhat` and
+  `mcmc_neff` panels to sampled model parameters.
+- Added `options(dcvar.cache_dir = ...)` to configure the `cmdstanr` binary
+  compilation cache directory.
+
+## Bug fixes
+
+- `plot_pit()` now normalizes histogram density independently within each facet
+  via `after_stat(density)`, fixing downward scaling on multivariate fits.
+- `var_params()` on mixed-margin `dcvar_tv_fit`, `dcvar_sem_tv_fit`, and
+  `dcvar_multilevel_tv_fit` objects now reports only active per-dimension
+  marginal parameters rather than unused union parameters.
+- `rho_trajectory.dcvar_sem_fit()` now validates `probs` before computing
+  posterior quantiles.
+- Seeded chain initialization, `rstan` sampling with explicit `seed`, and
+  `plot_ppc()` draw subsampling now preserve the caller's `.Random.seed` state;
+  simulators validate all inputs (including `seed` and `skew_direction`) before
+  advancing the RNG.
+- Fixed `rstan::stan_model()` quiet compilation handling, custom `stan_file`
+  routing in `dcvar_multilevel()`, and log-likelihood underflow guards in
+  `loo::relative_eff()`.
+
+## Internal architecture and documentation
+
+- Consolidated MCMC initial-value generators into `R/init.R`, unified fit
+  execution on `.execute_stan_fit()`, and accelerated `coef()` and plug-in PIT
+  extractors via direct posterior-mean computation (`.fit_means()`) and
+  targeted variable subsetting.
+- Rewrote `README.md` and all five package vignettes in a concise statistical
+  style and synchronized `_pkgdown.yml` reference topics.
+
 # dcvar 0.10.0
 
 - `dcvar_causal_sem()` fits four Bayesian causal SEM models with ordinal

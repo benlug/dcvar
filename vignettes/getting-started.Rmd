@@ -17,44 +17,43 @@ knitr::opts_chunk$set(
 )
 ```
 
+`dcvar` estimates Bayesian copula vector autoregressive models of order one for
+bivariate time series. Each specification decomposes the joint innovation
+density into univariate marginal distributions and a copula governing
+contemporaneous dependence. This vignette introduces the baseline dynamic
+copula VAR(1) workflow from data simulation through posterior extraction,
+residual diagnostics, and approximate leave-one-out cross-validation.
+
 ## Installation
 
-The dcvar package uses [rstan](https://mc-stan.org/rstan/) as its default
-backend for Bayesian model fitting.
+`rstan` serves as the default Hamiltonian Monte Carlo backend; `cmdstanr` is
+supported as an optional alternative:
 
 ```{r install, eval = FALSE}
-# Install dcvar from CRAN
 install.packages("dcvar")
-```
 
-For the development version:
-
-```{r install-dev, eval = FALSE}
-install.packages("remotes")
+# Development version
 remotes::install_github("benlug/dcvar")
-```
 
-Optionally, you can use [cmdstanr](https://mc-stan.org/cmdstanr/) as an
-alternative backend by installing it and CmdStan:
-
-```{r install-cmdstanr, eval = FALSE}
-install.packages("cmdstanr",
-  repos = c("https://stan-dev.r-universe.dev", getOption("repos"))
-)
+# Optional CmdStan backend
+install.packages("cmdstanr", repos = c("https://stan-dev.r-universe.dev", getOption("repos")))
 cmdstanr::install_cmdstan()
 ```
 
-## Simulating Data
+## Simulating a Bivariate VAR(1) Process
 
-dcvar includes trajectory generators and a data simulator for testing:
+Under the normal-margin Gaussian-copula specification, observations follow
+$$y_t = \mu + \Phi (y_{t-1} - \mu) + \varepsilon_t, \qquad t = 2, \ldots, T,$$
+where $\varepsilon_{it} \sim \mathrm{N}(0, \sigma_i^2)$ marginally and the
+standardized innovations are coupled through a Gaussian copula with
+time-varying correlation $\rho_t = \tanh(z_t)$. Below we generate $T = 150$
+observations with linearly decreasing dependence:
 
 ```{r simulate, eval = TRUE}
 library(dcvar)
 
-# Generate a decreasing rho trajectory (therapy effect)
 rho_true <- rho_decreasing(n_time = 150, rho_start = 0.7, rho_end = 0.3)
 
-# Simulate bivariate VAR(1) data with this trajectory
 sim <- simulate_dcvar(
   n_time = 150,
   rho_trajectory = rho_true,
@@ -64,10 +63,10 @@ sim <- simulate_dcvar(
 head(sim$Y_df)
 ```
 
-## Fitting the DC-VAR Model
+## Posterior Estimation
 
-The main fitting function is `dcvar()`. It accepts a data frame and the names
-of two variables to model:
+`dcvar()` standardizes both series prior to sampling by default
+(`standardize = TRUE`) and models $z_t$ as a non-centered Gaussian random walk:
 
 ```{r fit}
 fit <- dcvar(
@@ -80,87 +79,66 @@ fit <- dcvar(
 )
 ```
 
-## Inspecting Results
+## Posterior Summaries and Diagnostics
+
+Standard S3 methods and dedicated extractors return parameter estimates,
+credible intervals, and HMC convergence diagnostics (split-$\hat{R}$, bulk and
+tail effective sample sizes, divergent transitions, and E-BFMI):
 
 ```{r inspect}
-# Quick overview
 print(fit)
-
-# Detailed summary
 summary(fit)
-
-# Posterior means for VAR parameters
 coef(fit)
 
-# Time-varying rho as a data frame
 rho_df <- rho_trajectory(fit)
 head(rho_df)
 
-# MCMC diagnostics
 dcvar_diagnostics(fit)
 ```
 
-### Fitted Values and Predictions
-
-The `fitted()` method returns one-step-ahead fitted values from the VAR(1)
-component. The `predict()` method adds marginal prediction intervals for normal
-margin fits:
-
-```{r fitted-predict}
-# VAR(1) fitted values: y_hat[t] = mu + Phi * (y[t-1] - mu)
-fit_df <- fitted(fit)
-head(fit_df)
-
-# Predictions with 95% marginal intervals
-pred_df <- predict(fit)
-head(pred_df)
-
-# Custom interval level
-pred_90 <- predict(fit, ci_level = 0.90)
-```
-
-### Tidy Parameter Summary
-
-Use `as.data.frame()` to export the full parameter summary as a tidy data frame:
+`as.data.frame()` exports the full parameter summary table, while
+`interpret_rho_trajectory()` summarizes the magnitude and direction of the
+estimated dependence path:
 
 ```{r as-data-frame}
 param_df <- as.data.frame(fit)
 head(param_df)
-```
 
-### Clinical Interpretation
-
-`interpret_rho_trajectory()` provides a human-readable summary of the
-estimated dependence trajectory:
-
-```{r interpret}
 interpret_rho_trajectory(fit)
 ```
 
-## Visualisation
+## One-Step-Ahead Fitted and Predicted Values
+
+`fitted()` evaluates the conditional mean $\hat{y}_t = \mu + \Phi (y_{t-1} - \mu)$
+across draws, whereas `predict()` adds marginal prediction intervals for
+normal-margin specifications (on the standardized `"link"` scale by default, or
+on the original `"response"` scale):
+
+```{r fitted-predict}
+fit_df <- fitted(fit)
+head(fit_df)
+
+pred_df <- predict(fit, type = "response", ci_level = 0.90)
+head(pred_df)
+```
+
+## Visualization and Model Comparison
+
+Plotting functions display the posterior correlation trajectory, the VAR(1)
+slope matrix, sampler diagnostics, and posterior predictive density overlays:
 
 ```{r plot}
-# Rho trajectory with credible intervals
-# Red line = true trajectory (simulation only)
 plot_rho(fit, true_rho = sim$true_params$rho)
-
-# VAR coefficient heatmap
 plot_phi(fit)
-
-# MCMC diagnostics (trace, Rhat, ESS)
 plot(fit, type = "diagnostics")
-
-# Posterior predictive check
-# Currently available for normal and exponential margins
 plot_ppc(fit)
 ```
 
-## LOO-CV Model Comparison
-
-Compare the DC-VAR against a constant-correlation baseline:
+To assess whether time-varying dependence improves out-of-sample predictive
+fit over a time-invariant specification, `dcvar_compare()` computes Pareto-smoothed
+importance sampling leave-one-out cross-validation (`loo`) differences:
 
 ```{r compare}
-fit_constant <- dcvar_constant(sim$Y_df, vars = c("y1", "y2"))
-
+fit_constant <- dcvar_constant(sim$Y_df, vars = c("y1", "y2"), seed = 123)
 dcvar_compare(dcvar = fit, constant = fit_constant)
 ```

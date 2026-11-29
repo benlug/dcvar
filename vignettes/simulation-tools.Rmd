@@ -17,44 +17,41 @@ knitr::opts_chunk$set(
 )
 ```
 
-## Trajectory Generators
+`dcvar` provides data-generating functions, parametric and stochastic
+dependence trajectories, standalone Stan data-preparation helpers, and Monte
+Carlo recovery metrics for simulation experiments.
 
-dcvar provides several trajectory generators for simulation studies. All return
-a numeric vector of length T-1 (rho values for time steps 2 through n_time):
+## Dependence Trajectory Generators
+
+Trajectory helpers return numeric vectors of length $T - 1$ specifying
+$\rho_t$ for transitions $t = 2, \ldots, T$:
 
 ```{r trajectories, eval = TRUE}
 library(dcvar)
 
-# Smooth trajectories
 rho_constant(100, rho = 0.5)
 rho_decreasing(100, rho_start = 0.7, rho_end = 0.3)
 rho_increasing(100, rho_start = 0.3, rho_end = 0.7)
 rho_random_walk(100, sigma_omega = 0.05, seed = 42)
-
-# Step-function trajectories
 rho_step(100, rho_before = 0.7, rho_after = 0.3, breakpoint = 0.5)
 rho_double_step(100, rho_levels = c(0.7, 0.3, 0.7))
-
-# Named scenarios
 rho_scenario("double_relapse", n_time = 150)
 ```
 
-### Visualising Trajectories
-
-`plot_trajectories()` shows all built-in scenarios side by side:
+`plot_trajectories()` visualizes the built-in functional forms side by side:
 
 ```{r plot-trajectories, eval = TRUE}
-# Compare all built-in scenarios
-plot_trajectories(100)
-
-# Subset of scenarios
 plot_trajectories(100, scenarios = c("decreasing", "single_middle", "double_relapse"))
 ```
 
-## Simulating Data
+## Data-Generating Processes
 
-`simulate_dcvar()` generates bivariate VAR(1) data with a given rho trajectory
-and known ground-truth parameters:
+`simulate_dcvar()` generates single-series bivariate VAR(1) realizations under
+normal, exponential, skew-normal, gamma, or heterogeneous margins, with
+optional time-varying slope (`phi_trajectory`) and scale (`sigma_trajectory`)
+paths. Ground-truth parameters in `true_params` are recorded on the unstandardized
+data scale; when evaluating parameter recovery directly against `true_params`,
+fit models with `standardize = FALSE` on intercept- and scale-sensitive targets.
 
 ```{r simulate, eval = TRUE}
 sim <- simulate_dcvar(
@@ -67,50 +64,49 @@ sim <- simulate_dcvar(
 )
 ```
 
-### Breakpoint Data Simulator
-
-`simulate_breakpoint_data()` provides a simplified interface for generating
-data with single or double breakpoints:
+`simulate_breakpoint_data()` provides a shorthand for piecewise-constant step
+trajectories, while `simulate_dcvar_multilevel()`, `simulate_dcvar_sem()`, and
+`simulate_dcvar_causal_sem()` generate panel, latent-process, and two-group
+ordinal SEM datasets:
 
 ```{r breakpoint, eval = TRUE}
-# Single breakpoint
 sim_bp <- simulate_breakpoint_data(n_time = 100, type = "single", seed = 42)
-head(sim_bp$Y_df)
 sim_bp$true_params$breakpoint
 
-# Double breakpoint
 sim_bp2 <- simulate_breakpoint_data(n_time = 100, type = "double", seed = 42)
+sim_bp2$true_params$breakpoints
 ```
 
-## Data Preparation
+## Standalone Data Preparation
 
-Before fitting, data must be prepared with `prepare_dcvar_data()`,
-`prepare_hmm_data()`, or `prepare_constant_data()`. These functions handle
-standardisation, prior hyperparameters, and validation:
+Although fitting functions prepare inputs automatically, the exported
+`prepare_*_data()` functions construct and validate the Stan data list directly
+for prior inspection or custom Stan workflows:
 
 ```{r prepare, eval = TRUE}
 df <- data.frame(time = 1:100, y1 = rnorm(100), y2 = rnorm(100))
 
-# DC-VAR data (includes sigma_omega prior)
 stan_data <- prepare_dcvar_data(df, vars = c("y1", "y2"))
-str(stan_data[c("n_time", "D", "sigma_mu_prior", "sigma_omega_prior")])
+str(stan_data[c("T_obs", "D", "sigma_mu_prior", "sigma_omega_prior")])
 
-# HMM data (includes K, kappa, alpha_off)
 hmm_data <- prepare_hmm_data(df, vars = c("y1", "y2"), K = 3)
 str(hmm_data[c("K", "kappa", "alpha_off")])
 
-# Constant data (simplest)
 const_data <- prepare_constant_data(df, vars = c("y1", "y2"))
 ```
 
-## Parameter Recovery Metrics
+## Monte Carlo Recovery Metrics
 
-After fitting, evaluate recovery with:
+`compute_rho_metrics()` and `compute_param_metrics()` evaluate bias, relative
+bias, root mean squared error, empirical credible-interval coverage, interval
+width, and trajectory correlation for a single replication; `aggregate_metrics()`
+averages these quantities across Monte Carlo replications:
 
 ```{r metrics-fit, include = FALSE}
 fit <- dcvar(
   sim$Y_df,
   vars = c("y1", "y2"),
+  standardize = FALSE,
   chains = 2,
   iter_warmup = 250,
   iter_sampling = 250,
@@ -120,10 +116,8 @@ fit <- dcvar(
 ```
 
 ```{r metrics}
-# Extract estimated rho
 rho_df <- rho_trajectory(fit)
 
-# Compute recovery metrics
 metrics <- compute_rho_metrics(
   rho_true = sim$true_params$rho,
   rho_est = rho_df$mean,
@@ -131,37 +125,38 @@ metrics <- compute_rho_metrics(
   rho_upper = rho_df$q97.5
 )
 
-metrics$bias
-metrics$coverage
-metrics$correlation
+metrics[c("bias", "rmse", "coverage", "correlation")]
 ```
-
-## Running a Mini Simulation Study
 
 ```{r mini-study}
 n_reps <- 5
-results <- lapply(1:n_reps, function(i) {
-  sim <- simulate_dcvar(
+results <- lapply(seq_len(n_reps), function(i) {
+  sim_i <- simulate_dcvar(
     n_time = 100,
     rho_trajectory = rho_decreasing(100),
     seed = i * 1000
   )
 
-  fit <- dcvar(sim$Y_df, vars = c("y1", "y2"),
-               chains = 2, iter_warmup = 500, iter_sampling = 1000,
-               seed = i, refresh = 0)
+  fit_i <- dcvar(
+    sim_i$Y_df,
+    vars = c("y1", "y2"),
+    standardize = FALSE,
+    chains = 2,
+    iter_warmup = 500,
+    iter_sampling = 1000,
+    seed = i,
+    refresh = 0
+  )
 
-  rho_df <- rho_trajectory(fit)
-
+  rho_df_i <- rho_trajectory(fit_i)
   list(rho = compute_rho_metrics(
-    rho_true = sim$true_params$rho,
-    rho_est = rho_df$mean,
-    rho_lower = rho_df$q2.5,
-    rho_upper = rho_df$q97.5
+    rho_true = sim_i$true_params$rho,
+    rho_est = rho_df_i$mean,
+    rho_lower = rho_df_i$q2.5,
+    rho_upper = rho_df_i$q97.5
   ))
 })
 
-# Aggregate across replications
 agg <- aggregate_metrics(results)
 print(agg$rho)
 ```

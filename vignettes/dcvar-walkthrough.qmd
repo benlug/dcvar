@@ -1,6 +1,6 @@
 ---
-title: "dcvar: Complete Feature Walkthrough"
-subtitle: "Testing all package functionality end-to-end"
+title: "dcvar: End-to-End Estimation and Diagnostic Walkthrough"
+subtitle: "Simulation, posterior inference, diagnostics, and model comparison across model classes"
 author: "Benedikt Lugauer"
 format:
   html:
@@ -33,14 +33,16 @@ SEED      <- 42
 N_TIME_DEMO    <- 80
 ```
 
-These MCMC settings are intentionally light so the walkthrough remains
-renderable. For real analyses, use more chains and iterations and treat any
-`Rhat > 1.01` or low ESS in the printed diagnostics as a signal to retune.
+Chain count, warmup, and post-warmup iterations below are set to minimal
+values so the document renders quickly; substantive analyses require longer
+chains and verification of split-Rhat, effective sample size, and energy
+diagnostics via `dcvar_diagnostics()`.
 
-## 1. Trajectory Generators
+## 1. Dependence Trajectory Generators
 
-All seven built-in generators produce rho trajectories of length `T - 1` for use
-with `simulate_dcvar()`.
+Trajectory generators return numeric vectors of length `T - 1` specifying
+transition-level copula correlations $\rho_t$ ($t = 2, \ldots, T$) for
+`simulate_dcvar()`.
 
 ```{r}
 #| label: trajectories
@@ -164,9 +166,9 @@ head(sim_sem$data)
 ```
 
 
-## 3. DC-VAR Model (Normal Margins) — Full Workflow
+## 3. Dynamic Copula VAR(1) under Normal Margins
 
-### 3.1 Fit the Model
+### 3.1 Posterior Estimation
 
 ```{r}
 #| label: fit-dcvar
@@ -483,9 +485,11 @@ interpret_rho_trajectory(fit_con)
 ```
 
 
-## 7. Model Comparison
+## 7. Out-of-Sample Predictive Model Comparison
 
-Compare the three core models on the same decreasing-rho data from Section 3.
+Fit the two-state Markov-switching and time-invariant copula VAR(1)
+specifications to the smooth-drift series from Section 3 and compare expected
+log pointwise predictive densities via PSIS-LOO.
 
 ```{r}
 #| label: fit-comparison-models
@@ -664,10 +668,11 @@ plot(fit_sem, type = "diagnostics")
 ```
 
 
-## 10. Data Preparation (Standalone)
+## 10. Standalone Data Preparation
 
-These functions prepare data for Stan without fitting. Useful for inspecting
-what gets passed to the model.
+`prepare_*_data()` functions construct and validate the Stan data list directly
+without invoking MCMC sampling, allowing inspection of standardized inputs and
+prior hyperparameters.
 
 ```{r}
 #| label: data-prep

@@ -38,3 +38,22 @@ test_that("seeded default inits do not disturb the caller's RNG stream", {
   inits2 <- .seeded_chain_inits(init, chains = 2, seed = 5)
   expect_identical(inits, inits2)
 })
+
+test_that("argument validation in simulators does not mutate caller RNG state", {
+  set.seed(2026)
+  expected <- rnorm(2)
+
+  set.seed(2026)
+  expect_error(simulate_dcvar(n_time = 1, rho_trajectory = numeric(0), seed = 99), "n_time")
+  expect_error(
+    simulate_dcvar(n_time = 10, rho_trajectory = rho_constant(10, 0.3),
+                   margins = "normal", skew_direction = c(0, 1), seed = 99),
+    "skew_direction"
+  )
+  expect_error(
+    simulate_dcvar(n_time = 10, rho_trajectory = rho_constant(10, 0.3),
+                   margins = "exponential", skew_direction = c(TRUE, TRUE), seed = 99),
+    "skew_direction"
+  )
+  expect_equal(rnorm(2), expected)
+})

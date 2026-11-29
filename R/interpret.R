@@ -89,14 +89,28 @@ interpret_rho_trajectory <- function(object, threshold = 0.1,
 
   rho_df <- rho_trajectory(object)
 
-  if (object$model == "constant") {
+  model_label <- switch(object$model,
+    constant = "Constant copula",
+    dcvar = "DC-VAR",
+    dcvar_tv = "TV DC-VAR",
+    dcvar_covariate = "Covariate DC-VAR",
+    dcvar_covariate_nodrift = "Covariate DC-VAR (no drift)",
+    hmm = "HMM Copula",
+    multilevel = "Multilevel Copula VAR",
+    multilevel_tv = "TV Multilevel Copula VAR",
+    sem = "SEM Copula VAR",
+    sem_tv = "TV SEM Copula VAR",
+    object$model
+  )
+
+  if (object$model %in% c("constant", "multilevel", "multilevel_tv", "sem")) {
     rho_val <- rho_df$mean[1]
     strength <- .classify(abs(rho_val), strength_breaks)
     direction <- if (rho_val > 0) "positive" else "negative"
 
     msg <- sprintf(
-      "Constant copula model: The estimated correlation is %.3f (%s %s coupling).\nThis suggests a stable, time-invariant dependence structure between the variables.",
-      rho_val, strength, direction
+      "%s model: The estimated correlation is %.3f (%s %s coupling).\nThis suggests a stable, time-invariant dependence structure between the variables.",
+      model_label, rho_val, strength, direction
     )
     cat(msg, "\n")
     return(invisible(msg))
@@ -131,14 +145,6 @@ interpret_rho_trajectory <- function(object, threshold = 0.1,
   } else {
     ""
   }
-
-  model_label <- switch(object$model,
-    dcvar = "DC-VAR",
-    hmm = "HMM Copula",
-    multilevel = "Multilevel Copula VAR",
-    sem = "SEM Copula VAR",
-    object$model
-  )
 
   msg <- sprintf(
     paste0(

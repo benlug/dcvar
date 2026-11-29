@@ -126,23 +126,13 @@ summary.dcvar_tv_fit <- function(object, probs = c(0.025, 0.5, 0.975), ...) {
     D = object$stan_data$D,
     components = .tv_components_label(object),
     rho_trajectory = rho_df,
-    rho_summary = data.frame(
-      statistic = c("start", "end", "delta", "min", "max", "mean"),
-      value = c(
-        rho_df$mean[1],
-        rho_df$mean[nrow(rho_df)],
-        rho_df$mean[nrow(rho_df)] - rho_df$mean[1],
-        min(rho_df$mean),
-        max(rho_df$mean),
-        mean(rho_df$mean)
-      )
-    ),
+    rho_summary = .rho_trajectory_stats(rho_df),
     phi_summary = phi_summary,
     sigma_summary = sigma_summary,
     var_params = vp,
     diagnostics = diag
   )
-  class(out) <- "dcvar_tv_summary"
+  class(out) <- c("dcvar_tv_summary", "dcvar_summary")
   out
 }
 
@@ -191,10 +181,7 @@ print.dcvar_tv_summary <- function(x, ...) {
     print(x$var_params$sigma_omega[, c("variable", "mean", "q2.5", "q97.5")], row.names = FALSE)
   }
 
-  cat("\nDiagnostics:\n")
-  cat(sprintf("  Divergences: %d\n", x$diagnostics$n_divergent))
-  cat(sprintf("  Max Rhat: %.3f\n", x$diagnostics$max_rhat))
-  cat(sprintf("  Min ESS bulk: %.0f\n", x$diagnostics$min_ess_bulk))
+  .print_diagnostics_summary(x$diagnostics)
 
   invisible(x)
 }
@@ -207,27 +194,19 @@ print.dcvar_tv_summary <- function(x, ...) {
 #' @return A named list of posterior means.
 #' @export
 coef.dcvar_tv_fit <- function(object, ...) {
-  summ <- .fit_summary(object$fit, backend = object$backend)
+  summ <- .fit_means(object$fit, backend = object$backend)
   result <- list(
     mu = .extract_required_coef(summ, "^mu\\[", "mu", "coef.dcvar_tv_fit()"),
     Phi = .extract_required_coef(summ, "^Phi\\[", "Phi", "coef.dcvar_tv_fit()")
   )
 
   # The generic TV model reports per-dimension margin parameters (union
-  # block), so use the per-dimension report regardless of homogeneity.
+  # block), so use length-D margins regardless of homogeneity.
   margins_vec <- rep(object$margins %||% "normal", length.out = object$stan_data$D)
-  specs <- .mixed_margin_report_vars(margins_vec)
-  margin_coefs <- lapply(specs, function(vars) {
-    rows <- match(vars, summ$variable)
-    rows <- rows[!is.na(rows)]
-    if (length(rows) == 0L) return(NULL)
-    setNames(summ$mean[rows], summ$variable[rows])
-  })
-  result <- c(result, Filter(Negate(is.null), margin_coefs))
+  result <- c(result, .extract_margin_coefs(summ, margins_vec))
 
   if (isTRUE(object$tv_phi)) {
     tau_phi <- .extract_required_coef(summ, "^tau_phi\\[", "tau_phi", "coef.dcvar_tv_fit()")
-    # Stan indexes tau_phi by active position; relabel by coefficient name.
     names(tau_phi) <- paste0("tau_phi[", .tv_active_phi_coefs(object), "]")
     result$tau_phi <- tau_phi
   }
@@ -247,7 +226,7 @@ coef.dcvar_tv_fit <- function(object, ...) {
 #' @return A ggplot object.
 #' @export
 plot.dcvar_tv_fit <- function(x, type = c("rho", "phi", "sigma", "diagnostics", "pit"), ...) {
-  type <- match.arg(type)
+  type <- arg_match(type)
   switch(type,
     rho = plot_rho(x, ...),
     phi = plot_phi_trajectory(x, ...),

@@ -46,7 +46,7 @@ simulate_breakpoint_data <- function(n_time,
                                      Phi = matrix(c(0.3, 0.1, 0.1, 0.3), 2, 2),
                                      sigma_eps = c(1, 1),
                                      seed = NULL) {
-  type <- match.arg(type)
+  type <- arg_match(type)
 
   rho_traj <- if (type == "single") {
     rho_step(n_time, rho_before = rho_before, rho_after = rho_after,

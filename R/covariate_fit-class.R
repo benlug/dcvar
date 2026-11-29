@@ -72,17 +72,7 @@ summary.dcvar_covariate_fit <- function(object, probs = c(0.025, 0.5, 0.975), ..
     P = object$stan_data$P,
     drift = object$drift,
     rho_trajectory = rho_df,
-    rho_summary = data.frame(
-      statistic = c("start", "end", "delta", "min", "max", "mean"),
-      value = c(
-        rho_df$mean[1],
-        rho_df$mean[nrow(rho_df)],
-        rho_df$mean[nrow(rho_df)] - rho_df$mean[1],
-        min(rho_df$mean),
-        max(rho_df$mean),
-        mean(rho_df$mean)
-      )
-    ),
+    rho_summary = .rho_trajectory_stats(rho_df),
     var_params = vp,
     covariate_effects = effects,
     diagnostics = diag
@@ -122,10 +112,7 @@ print.dcvar_covariate_summary <- function(x, ...) {
     print(x$var_params$sigma_omega[, c("variable", "mean", "q2.5", "q97.5")], row.names = FALSE)
   }
 
-  cat("\nDiagnostics:\n")
-  cat(sprintf("  Divergences: %d\n", x$diagnostics$n_divergent))
-  cat(sprintf("  Max Rhat: %.3f\n", x$diagnostics$max_rhat))
-  cat(sprintf("  Min ESS bulk: %.0f\n", x$diagnostics$min_ess_bulk))
+  .print_diagnostics_summary(x$diagnostics)
 
   invisible(x)
 }
@@ -137,7 +124,7 @@ print.dcvar_covariate_summary <- function(x, ...) {
 #'   `beta`, and, when `drift = TRUE`, `sigma_omega`.
 #' @export
 coef.dcvar_covariate_fit <- function(object, ...) {
-  summ <- .fit_summary(object$fit, backend = object$backend)
+  summ <- .fit_means(object$fit, backend = object$backend)
   beta <- .extract_required_coef(summ, "^beta\\[", "beta", "coef.dcvar_covariate_fit()")
   names(beta) <- object$covariates
 
@@ -166,7 +153,7 @@ coef.dcvar_covariate_fit <- function(object, ...) {
 #' @return A ggplot object.
 #' @export
 plot.dcvar_covariate_fit <- function(x, type = c("rho", "phi", "diagnostics", "ppc", "pit"), ...) {
-  type <- match.arg(type)
+  type <- arg_match(type)
   switch(type,
     rho = plot_rho(x, ...),
     phi = plot_phi(x, ...),

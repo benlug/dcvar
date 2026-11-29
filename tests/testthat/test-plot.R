@@ -263,3 +263,87 @@ test_that("plot(constant_fit, type = 'rho') works", {
   p <- plot(fit, type = "rho")
   expect_s3_class(p, "gg")
 })
+
+test_that("plot_diagnostics() supports TV multilevel, TV SEM, and causal SEM fits", {
+  set.seed(101)
+  tv_vars <- c(
+    "phi_bar[1]", "phi_bar[2]", "phi_bar[3]", "phi_bar[4]",
+    "tau_phi[1]", "tau_phi[2]", "tau_phi[3]", "tau_phi[4]",
+    "z_phi[1,1]", "z_phi[1,2]", "z_phi[1,3]", "z_phi[1,4]",
+    "sigma_eps[1]", "sigma_gam[2]", "eta[2]", "shape_gam[2]",
+    "rho", "tau_phi_tv[1]", "phi_raw[1,1]",
+    "mu[1]", "mu[2]", "Phi[1,1]", "Phi[1,2]", "Phi[2,1]", "Phi[2,2]",
+    "z_rho_init", "sigma_omega", "omega_raw[1]",
+    "zeta[1,1]", "zeta[1,2]", "zeta[2,1]", "zeta[2,2]"
+  )
+  tv_draws <- posterior::as_draws_array(array(
+    stats::rnorm(10L * 2L * length(tv_vars)),
+    dim = c(10L, 2L, length(tv_vars)),
+    dimnames = list(NULL, NULL, tv_vars)
+  ))
+
+  ml_tv <- new_dcvar_multilevel_tv_fit(
+    fit = tv_draws,
+    stan_data = list(n_time = 2L),
+    N = 1L,
+    vars = c("y1", "y2"),
+    centered = TRUE,
+    person_means = matrix(0, 1L, 2L),
+    priors = list(),
+    meta = list(chains = 2L, iter_warmup = 10L, iter_sampling = 10L),
+    margins = c("normal", "gamma"),
+    skew_direction = c(1L, 1L),
+    tv_phi = c(1L, 0L, 0L, 0L),
+    tv_sigma = FALSE,
+    backend = "rstan"
+  )
+  expect_s3_class(plot_diagnostics(ml_tv), "ggplot")
+
+  sem_tv <- new_dcvar_sem_tv_fit(
+    fit = tv_draws,
+    stan_data = list(n_time = 2L),
+    vars = c("y1", "y2"),
+    J = 2L,
+    lambda = c(0.8, 0.8),
+    sigma_e = 0.2,
+    indicators = list(y1 = c("y1_1", "y1_2"), y2 = c("y2_1", "y2_2")),
+    margins = c("normal", "gamma"),
+    skew_direction = c(1L, 1L),
+    tv_phi = c(1L, 0L, 0L, 0L),
+    tv_sigma = FALSE,
+    backend = "rstan",
+    priors = list(),
+    meta = list(chains = 2L, iter_warmup = 10L, iter_sampling = 10L)
+  )
+  expect_s3_class(plot_diagnostics(sem_tv), "ggplot")
+
+  causal_vars <- c(
+    "lambda_free[1]", "lambda_free[2]", "lambda[1]", "lambda[2]", "lambda[3]",
+    "threshold_1[1]", "threshold_1[2]", "threshold_2[1]", "threshold_2[2]",
+    "threshold_3[1]", "threshold_3[2]",
+    "item_sd_treated[1]", "item_sd_treated[2]", "item_sd_treated[3]",
+    "latent_raw[1]", "latent_raw[2]",
+    "mu_v_treated", "mu_v[1]", "mu_v[2]", "sigma_v[1]", "sigma_v[2]",
+    "alpha[1]", "alpha[2]", "beta[1]", "beta[2]", "sigma_y[1]", "sigma_y[2]"
+  )
+  causal_draws <- posterior::as_draws_array(array(
+    abs(stats::rnorm(10L * 2L * length(causal_vars))) + 0.2,
+    dim = c(10L, 2L, length(causal_vars)),
+    dimnames = list(NULL, NULL, causal_vars)
+  ))
+  causal_fit <- new_dcvar_causal_sem_fit(
+    fit = causal_draws,
+    model = "latent_covariate",
+    backend = "rstan",
+    stan_data = list(N = 2L, prior_only = 0L),
+    priors = list(),
+    meta = list(
+      n_group = c(1L, 1L),
+      target_weights = c(0.5, 0.5),
+      roles = list(outcome = "y"),
+      scales = list(outcome = list(center = 0, scale = 1), covariate = list(center = 0, scale = 1))
+    ),
+    sampling = list(chains = 2L, iter_warmup = 10L, iter_sampling = 10L)
+  )
+  expect_s3_class(plot_diagnostics(causal_fit), "ggplot")
+})

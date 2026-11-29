@@ -65,7 +65,7 @@ simulate_dcvar_multilevel <- function(N = 40, n_time = 100,
                                       burnin = 30,
                                       center = TRUE,
                                       seed = NULL) {
-  if (!is.null(seed)) set.seed(seed)
+  .validate_seed(seed)
   margins <- .normalize_margins_spec(margins)
   .validate_margins(margins, skew_direction)
   margins_vec <- if (length(margins) == 1L) rep(margins, 2L) else margins
@@ -76,45 +76,44 @@ simulate_dcvar_multilevel <- function(N = 40, n_time = 100,
   if (any(margins_vec == "gamma")) {
     skew_params$shape <- skew_params$shape %||% 1
   }
-  if (!is.numeric(N) || length(N) != 1L || N != as.integer(N) || N < 1) {
+  if (!is.numeric(N) || length(N) != 1L || !is.finite(N) || N != as.integer(N) || N < 1) {
     cli_abort("{.arg N} must be an integer >= 1, got {.val {N}}.")
   }
-  if (!is.numeric(n_time) || length(n_time) != 1L || n_time != as.integer(n_time) || n_time < 2) {
+  if (!is.numeric(n_time) || length(n_time) != 1L || !is.finite(n_time) ||
+      n_time != as.integer(n_time) || n_time < 2) {
     cli_abort("{.arg n_time} must be an integer >= 2, got {.val {n_time}}.")
   }
-  .simulate_validate_numeric_vector(phi_bar, "phi_bar")
+  .validate_numeric_vector(phi_bar, "phi_bar")
   if (length(phi_bar) != 4L) {
     cli_abort("{.arg phi_bar} must have length 4, got {.val {length(phi_bar)}}.")
   }
-  .simulate_validate_numeric_vector(tau_phi, "tau_phi")
+  .validate_numeric_vector(tau_phi, "tau_phi")
   if (length(tau_phi) != 4L) {
     cli_abort("{.arg tau_phi} must have length 4, got {.val {length(tau_phi)}}.")
   }
   if (any(tau_phi < 0)) {
     cli_abort("{.arg tau_phi} values must be non-negative.")
   }
-  .simulate_validate_numeric_vector(sigma, "sigma")
+  .validate_numeric_vector(sigma, "sigma")
   if (length(sigma) != 2L) {
     cli_abort("{.arg sigma} must have length 2, got {.val {length(sigma)}}.")
   }
   if (any(sigma <= 0)) {
     cli_abort("{.arg sigma} values must be positive.")
   }
-  if (!is.logical(center) || length(center) != 1L || is.na(center)) {
-    cli_abort("{.arg center} must be TRUE or FALSE.")
-  }
-  if (!is.numeric(burnin) || length(burnin) != 1L ||
+  .validate_scalar_logical(center, "center")
+  if (!is.numeric(burnin) || length(burnin) != 1L || !is.finite(burnin) ||
       burnin != as.integer(burnin) || burnin < 0) {
     cli_abort("{.arg burnin} must be a non-negative integer, got {.val {burnin}}.")
   }
-  if (!is.numeric(rho) || length(rho) != 1 || !is.finite(rho) || rho < -1 || rho > 1) {
+  if (!is.numeric(rho) || length(rho) != 1L || !is.finite(rho) || rho < -1 || rho > 1) {
     cli_abort("{.arg rho} must be a single finite numeric value in [-1, 1], got {.val {rho}}.")
   }
   if (!is.null(sigma_trajectory) && !missing(sigma)) {
     cli_abort("Supply either {.arg sigma} (constant) or {.arg sigma_trajectory} (time-varying), not both.")
   }
   if (!is.null(tv_sigma_k)) {
-    .simulate_validate_positive_scalar(tv_sigma_k, "tv_sigma_k")
+    .validate_positive_scalar(tv_sigma_k, "tv_sigma_k")
   }
 
   n_time_sim <- n_time + burnin
@@ -137,16 +136,7 @@ simulate_dcvar_multilevel <- function(N = 40, n_time = 100,
     if (any(m <= 0)) {
       cli_abort("{.arg sigma_trajectory} values must be positive.")
     }
-    if (is.null(tv_sigma_k)) {
-      for (d in seq_len(2L)) {
-        if (margins_vec[d] %in% c("exponential", "gamma") && length(unique(m[, d])) > 1L) {
-          cli_abort(c(
-            "{.arg sigma_trajectory} is not constant on dimension {d} ({.val {margins_vec[d]}} margin).",
-            "i" = "Set {.arg tv_sigma_k} to simulate from the soft-barrier model, or keep the scale constant."
-          ))
-        }
-      }
-    }
+    .validate_tv_sigma_barrier(m, margins_vec, tv_sigma_k)
     m
   }
   scale_sim <- if (is.null(scale_ret)) {
@@ -157,6 +147,8 @@ simulate_dcvar_multilevel <- function(N = 40, n_time = 100,
     scale_ret
   }
   base_scales <- sigma
+
+  if (!is.null(seed)) set.seed(seed)
 
   Phi_mat <- matrix(NA_real_, N, 4)
   Phi_list <- vector("list", N)

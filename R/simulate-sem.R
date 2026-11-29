@@ -2,22 +2,6 @@
 # SEM Simulation
 # ============================================================================
 
-#' Internal: validate a positive finite scalar for SEM simulation inputs
-#' @noRd
-.simulate_sem_validate_positive_scalar <- function(x, arg_name) {
-  if (!is.numeric(x) || length(x) != 1L || !is.finite(x) || x <= 0) {
-    cli_abort("{.arg {arg_name}} must be a single positive finite numeric value.")
-  }
-}
-
-#' Internal: validate a finite numeric vector for SEM simulation inputs
-#' @noRd
-.simulate_sem_validate_numeric_vector <- function(x, arg_name) {
-  if (!is.numeric(x) || length(x) == 0L || any(!is.finite(x))) {
-    cli_abort("{.arg {arg_name}} must be a non-empty finite numeric vector.")
-  }
-}
-
 #' Simulate data from a SEM copula VAR(1) model
 #'
 #' Generates indicator-level time series data from a latent VAR(1) process
@@ -86,9 +70,9 @@ simulate_dcvar_sem <- function(n_time = 200, J = 3,
                                 tv_sigma_k = NULL,
                                 burnin = 0,
                                 seed = NULL) {
-  if (!is.null(seed)) set.seed(seed)
+  .validate_seed(seed)
   margins <- .normalize_margins_spec(margins)
-  .validate_sem_margins(margins, skew_direction)
+  .validate_margins(margins, skew_direction)
   margins_vec <- if (length(margins) == 1L) rep(margins, 2L) else margins
   mixed <- .is_mixed_margins(margins)
   mixed_engine <- .uses_sem_multilevel_mixed_engine("sem", margins)
@@ -96,31 +80,31 @@ simulate_dcvar_sem <- function(n_time = 200, J = 3,
   skew_params <- if (is.list(skew_params)) skew_params else list()
   if (any(margins_vec == "skew_normal")) skew_params$alpha <- skew_params$alpha %||% rep(0, 2L)
   if (any(margins_vec == "gamma")) skew_params$shape <- skew_params$shape %||% 1
-  if (!is.numeric(n_time) || length(n_time) != 1L || n_time != as.integer(n_time) || n_time < 1) {
+  if (!is.numeric(n_time) || length(n_time) != 1L || !is.finite(n_time) ||
+      n_time != as.integer(n_time) || n_time < 1) {
     cli_abort("{.arg n_time} must be an integer >= 1, got {.val {n_time}}.")
   }
-  if (!is.numeric(J) || length(J) != 1L || J != as.integer(J) || J < 1) {
+  if (!is.numeric(J) || length(J) != 1L || !is.finite(J) || J != as.integer(J) || J < 1) {
     cli_abort("{.arg J} must be an integer >= 1, got {.val {J}}.")
   }
 
   if (length(lambda) != J) {
     cli_abort("{.arg lambda} must have length {.val {J}}, got {.val {length(lambda)}}.")
   }
-  .simulate_sem_validate_numeric_vector(lambda, "lambda")
-  .simulate_sem_validate_positive_scalar(sigma_e, "sigma_e")
+  .validate_numeric_vector(lambda, "lambda")
+  .validate_positive_scalar(sigma_e, "sigma_e")
   if (!is.matrix(Phi) || !all(dim(Phi) == c(2L, 2L)) || any(!is.finite(Phi))) {
     cli_abort("{.arg Phi} must be a finite 2x2 matrix.")
   }
   if (!is.null(phi_trajectory) && !missing(Phi)) {
     cli_abort("Supply either {.arg Phi} (constant) or {.arg phi_trajectory} (time-varying), not both.")
   }
-  .simulate_sem_validate_numeric_vector(mu, "mu")
+  .validate_numeric_vector(mu, "mu")
   if (length(mu) != 2L) {
     cli_abort("{.arg mu} must have length 2, got {.val {length(mu)}}.")
   }
-  # sigma is the constant scale for every non-homogeneous-exponential path.
   if (!(!mixed && identical(margins, "exponential"))) {
-    .simulate_sem_validate_numeric_vector(sigma, "sigma")
+    .validate_numeric_vector(sigma, "sigma")
     if (length(sigma) != 2L) {
       cli_abort("{.arg sigma} must have length 2, got {.val {length(sigma)}}.")
     }
@@ -129,7 +113,7 @@ simulate_dcvar_sem <- function(n_time = 200, J = 3,
     }
   }
   if (!mixed && identical(margins, "exponential")) {
-    .simulate_sem_validate_numeric_vector(sigma_exp, "sigma_exp")
+    .validate_numeric_vector(sigma_exp, "sigma_exp")
     if (length(sigma_exp) != 2L) {
       cli_abort("{.arg sigma_exp} must have length 2, got {.val {length(sigma_exp)}}.")
     }
@@ -150,7 +134,7 @@ simulate_dcvar_sem <- function(n_time = 200, J = 3,
     cli_abort("Supply either {.arg sigma_exp} (constant) or {.arg sigma_trajectory} (time-varying), not both.")
   }
   if (!is.null(tv_sigma_k)) {
-    .simulate_validate_positive_scalar(tv_sigma_k, "tv_sigma_k")
+    .validate_positive_scalar(tv_sigma_k, "tv_sigma_k")
   }
 
   if (!identical(burnin, 0L) && !identical(burnin, 0)) {
@@ -185,18 +169,11 @@ simulate_dcvar_sem <- function(n_time = 200, J = 3,
     if (any(m <= 0)) {
       cli_abort("{.arg sigma_trajectory} values must be positive.")
     }
-    if (is.null(tv_sigma_k)) {
-      for (d in seq_len(2L)) {
-        if (margins_vec[d] %in% c("exponential", "gamma") && length(unique(m[, d])) > 1L) {
-          cli_abort(c(
-            "{.arg sigma_trajectory} is not constant on latent dimension {d} ({.val {margins_vec[d]}} margin).",
-            "i" = "Set {.arg tv_sigma_k} to simulate from the soft-barrier model, or keep the scale constant."
-          ))
-        }
-      }
-    }
+    .validate_tv_sigma_barrier(m, margins_vec, tv_sigma_k, dim_label = "latent dimension")
     m
   }
+
+  if (!is.null(seed)) set.seed(seed)
 
   base_scales <- if (!mixed && identical(margins, "exponential")) {
     sigma_exp

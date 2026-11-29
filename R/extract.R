@@ -101,71 +101,69 @@ dependence_summary.default <- function(object, ...) {
   rho_summary
 }
 
-#' @rdname rho_trajectory
-#' @export
-rho_trajectory.dcvar_fit <- function(object, probs = c(0.025, 0.1, 0.5, 0.9, 0.975), ...) {
+#' Internal helper: dynamic rho trajectory
+#' @noRd
+.rho_trajectory_dynamic_impl <- function(object, probs, context,
+                                         var_name = "rho",
+                                         output_type = "transformed parameter group") {
+  rho_draws <- posterior::as_draws_matrix(.fit_draws(
+    object$fit, var_name, backend = object$backend,
+    required = .stan_output_group_pattern(var_name),
+    required_type = "pattern",
+    context = context,
+    output_type = output_type
+  ))
+  .summarise_rho_draws(rho_draws, probs, .observed_time_values(object$stan_data, drop_first = TRUE))
+}
+
+#' Internal helper: dynamic Gaussian-copula Kendall's tau trajectory
+#' @noRd
+.dependence_summary_dynamic_impl <- function(object, probs, context) {
   rho_draws <- posterior::as_draws_matrix(.fit_draws(
     object$fit, "rho", backend = object$backend,
     required = .stan_output_group_pattern("rho"),
     required_type = "pattern",
-    context = "rho_trajectory.dcvar_fit()",
+    context = context,
     output_type = "transformed parameter group"
   ))
-  .summarise_rho_draws(rho_draws, probs, .observed_time_values(object$stan_data, drop_first = TRUE))
+  .summarise_rho_draws(
+    2 / pi * asin(rho_draws),
+    probs,
+    .observed_time_values(object$stan_data, drop_first = TRUE)
+  )
+}
+
+#' @rdname rho_trajectory
+#' @export
+rho_trajectory.dcvar_fit <- function(object, probs = c(0.025, 0.1, 0.5, 0.9, 0.975), ...) {
+  .rho_trajectory_dynamic_impl(object, probs, "rho_trajectory.dcvar_fit()")
 }
 
 #' @rdname dependence_summary
 #' @export
 dependence_summary.dcvar_fit <- function(object, probs = c(0.025, 0.1, 0.5, 0.9, 0.975), ...) {
-  rho_draws <- posterior::as_draws_matrix(.fit_draws(
-    object$fit, "rho", backend = object$backend,
-    required = .stan_output_group_pattern("rho"),
-    required_type = "pattern",
-    context = "dependence_summary.dcvar_fit()",
-    output_type = "transformed parameter group"
-  ))
-  tau_draws <- 2 / pi * asin(rho_draws)
-  .summarise_rho_draws(tau_draws, probs, .observed_time_values(object$stan_data, drop_first = TRUE))
+  .dependence_summary_dynamic_impl(object, probs, "dependence_summary.dcvar_fit()")
 }
 
 #' @rdname rho_trajectory
 #' @export
 rho_trajectory.dcvar_covariate_fit <- function(object, probs = c(0.025, 0.1, 0.5, 0.9, 0.975), ...) {
-  rho_draws <- posterior::as_draws_matrix(.fit_draws(
-    object$fit, "rho", backend = object$backend,
-    required = .stan_output_group_pattern("rho"),
-    required_type = "pattern",
-    context = "rho_trajectory.dcvar_covariate_fit()",
-    output_type = "transformed parameter group"
-  ))
-  .summarise_rho_draws(rho_draws, probs, .observed_time_values(object$stan_data, drop_first = TRUE))
+  .rho_trajectory_dynamic_impl(object, probs, "rho_trajectory.dcvar_covariate_fit()")
 }
 
 #' @rdname dependence_summary
 #' @export
 dependence_summary.dcvar_covariate_fit <- function(object, probs = c(0.025, 0.1, 0.5, 0.9, 0.975), ...) {
-  rho_draws <- posterior::as_draws_matrix(.fit_draws(
-    object$fit, "rho", backend = object$backend,
-    required = .stan_output_group_pattern("rho"),
-    required_type = "pattern",
-    context = "dependence_summary.dcvar_covariate_fit()",
-    output_type = "transformed parameter group"
-  ))
-  tau_draws <- 2 / pi * asin(rho_draws)
-  .summarise_rho_draws(tau_draws, probs, .observed_time_values(object$stan_data, drop_first = TRUE))
+  .dependence_summary_dynamic_impl(object, probs, "dependence_summary.dcvar_covariate_fit()")
 }
 
 #' @rdname rho_trajectory
 #' @export
 rho_trajectory.dcvar_hmm_fit <- function(object, probs = c(0.025, 0.1, 0.5, 0.9, 0.975), ...) {
-  rho_draws <- posterior::as_draws_matrix(.fit_draws(
-    object$fit, "rho_hmm", backend = object$backend,
-    required = .stan_output_group_pattern("rho_hmm"),
-    required_type = "pattern",
-    context = "rho_trajectory.dcvar_hmm_fit()",
-    output_type = "generated quantity"
-  ))
-  .summarise_rho_draws(rho_draws, probs, .observed_time_values(object$stan_data, drop_first = TRUE))
+  .rho_trajectory_dynamic_impl(
+    object, probs, "rho_trajectory.dcvar_hmm_fit()",
+    var_name = "rho_hmm", output_type = "generated quantity"
+  )
 }
 
 #' @rdname dependence_summary
@@ -314,6 +312,45 @@ var_params.default <- function(object, ...) {
   cli_abort("{.fun var_params} is not defined for objects of class {.cls {class(object)[[1]]}}.")
 }
 
+#' Internal: targeted summary table for var_params() methods
+#' @noRd
+.summarise_var_param_fit <- function(object, variables, required_patterns, context) {
+  .fit_summary(
+    object$fit,
+    variables = unique(variables),
+    backend = object$backend,
+    required = required_patterns,
+    required_type = "pattern",
+    context = context,
+    output_type = "parameter group",
+    mean, sd,
+    ~posterior::quantile2(.x, probs = c(0.025, 0.975))
+  )
+}
+
+#' Internal: slice rows of a var_params summary into a tidy data frame
+#' @noRd
+.subset_param_summary <- function(summ, rows) {
+  data.frame(
+    variable = summ$variable[rows],
+    mean = summ$mean[rows],
+    sd = summ$sd[rows],
+    q2.5 = summ$q2.5[rows],
+    q97.5 = summ$q97.5[rows]
+  )
+}
+
+#' @noRd
+.extract_param_pattern <- function(summ, pattern) {
+  .subset_param_summary(summ, grep(pattern, summ$variable))
+}
+
+#' @noRd
+.extract_param_exact <- function(summ, vars) {
+  rows <- match(vars, summ$variable)
+  .subset_param_summary(summ, rows[!is.na(rows)])
+}
+
 #' @rdname var_params
 #' @export
 var_params.dcvar_model_fit <- function(object, ...) {
@@ -321,25 +358,34 @@ var_params.dcvar_model_fit <- function(object, ...) {
   copula <- object$copula %||% "gaussian"
   mixed <- .is_mixed_margins(margins)
   required_patterns <- c("^mu\\[", "^Phi\\[")
+  target_vars <- c("mu", "Phi")
+
   if (mixed) {
-    margin_groups <- names(.mixed_margin_report_vars(margins))
+    specs <- .mixed_margin_report_vars(margins)
+    margin_groups <- names(specs)
     required_patterns <- c(required_patterns, paste0("^", margin_groups, "\\["))
+    target_vars <- c(target_vars, margin_groups)
   } else {
     switch(margins[[1L]],
       normal = {
         required_patterns <- c(required_patterns, "^sigma_eps\\[")
+        target_vars <- c(target_vars, "sigma_eps")
       },
       exponential = {
         required_patterns <- c(required_patterns, "^sigma_exp\\[")
+        target_vars <- c(target_vars, "sigma_exp")
       },
       skew_normal = {
         required_patterns <- c(required_patterns, "^omega\\[", "^delta\\[")
+        target_vars <- c(target_vars, "omega", "delta")
       },
       gamma = {
         required_patterns <- c(required_patterns, "^sigma_gam\\[", "^shape_gam$")
+        target_vars <- c(target_vars, "sigma_gam", "shape_gam")
       },
       {
         required_patterns <- c(required_patterns, "^sigma_eps\\[")
+        target_vars <- c(target_vars, "sigma_eps")
       }
     )
   }
@@ -347,83 +393,53 @@ var_params.dcvar_model_fit <- function(object, ...) {
     identical(object$model, "dcvar_covariate")
   if (has_sigma_omega) {
     required_patterns <- c(required_patterns, "^sigma_omega$")
+    target_vars <- c(target_vars, "sigma_omega")
   }
   if (identical(copula, "clayton")) {
     required_patterns <- c(required_patterns, "^theta$")
+    target_vars <- c(target_vars, "theta")
   }
 
-  summ <- .fit_summary(
-    object$fit, variables = NULL, backend = object$backend,
-    required = required_patterns,
-    required_type = "pattern",
-    context = "var_params.dcvar_model_fit()",
-    output_type = "parameter group",
-    mean, sd,
-    ~posterior::quantile2(.x, probs = c(0.025, 0.975))
+  summ <- .summarise_var_param_fit(
+    object, target_vars, required_patterns, "var_params.dcvar_model_fit()"
   )
-  extract_param <- function(pattern) {
-    rows <- grep(pattern, summ$variable)
-    data.frame(
-      variable = summ$variable[rows],
-      mean = summ$mean[rows],
-      sd = summ$sd[rows],
-      q2.5 = summ$q2.5[rows],
-      q97.5 = summ$q97.5[rows]
-    )
-  }
 
   result <- list(
-    mu = extract_param("^mu\\["),
-    Phi = extract_param("^Phi\\[")
+    mu = .extract_param_pattern(summ, "^mu\\["),
+    Phi = .extract_param_pattern(summ, "^Phi\\[")
   )
 
-  # Margin-specific scale parameters
   if (mixed) {
-    # Report each dimension under its own family, restricted to that family's
-    # dimensions (e.g. sigma_eps[1] for a normal dim, sigma_exp[2] for an
-    # exponential dim).
-    extract_vars <- function(vars) {
-      rows <- match(vars, summ$variable)
-      rows <- rows[!is.na(rows)]
-      data.frame(
-        variable = summ$variable[rows],
-        mean = summ$mean[rows],
-        sd = summ$sd[rows],
-        q2.5 = summ$q2.5[rows],
-        q97.5 = summ$q97.5[rows]
-      )
-    }
-    specs <- .mixed_margin_report_vars(margins)
     for (nm in names(specs)) {
-      result[[nm]] <- extract_vars(specs[[nm]])
+      result[[nm]] <- .extract_param_exact(summ, specs[[nm]])
     }
   } else {
     switch(margins[[1L]],
       normal = {
-        result$sigma_eps <- extract_param("^sigma_eps\\[")
+        result$sigma_eps <- .extract_param_pattern(summ, "^sigma_eps\\[")
       },
       exponential = {
-        result$sigma_exp <- extract_param("^sigma_exp\\[")
+        result$sigma_exp <- .extract_param_pattern(summ, "^sigma_exp\\[")
       },
       skew_normal = {
-        result$omega <- extract_param("^omega\\[")
-        result$delta <- extract_param("^delta\\[")
+        result$omega <- .extract_param_pattern(summ, "^omega\\[")
+        result$delta <- .extract_param_pattern(summ, "^delta\\[")
       },
       gamma = {
-        result$sigma_gam <- extract_param("^sigma_gam\\[")
-        result$shape_gam <- extract_param("^shape_gam$")
+        result$sigma_gam <- .extract_param_pattern(summ, "^sigma_gam\\[")
+        result$shape_gam <- .extract_param_pattern(summ, "^shape_gam$")
       },
       {
-        result$sigma_eps <- extract_param("^sigma_eps\\[")
+        result$sigma_eps <- .extract_param_pattern(summ, "^sigma_eps\\[")
       }
     )
   }
 
-  # sigma_omega is present in random-walk DC-VAR variants only.
-  so <- if (has_sigma_omega) extract_param("^sigma_omega$") else NULL
-  if (!is.null(so)) result$sigma_omega <- so
+  if (has_sigma_omega) {
+    result$sigma_omega <- .extract_param_pattern(summ, "^sigma_omega$")
+  }
   if (identical(copula, "clayton")) {
-    result$theta <- extract_param("^theta$")
+    result$theta <- .extract_param_pattern(summ, "^theta$")
   }
 
   result
@@ -461,7 +477,7 @@ covariate_effects.dcvar_covariate_fit <- function(object, probs = c(0.025, 0.5, 
 
   summ <- .fit_summary(
     object$fit,
-    variables = NULL,
+    variables = c("beta_0", "beta"),
     backend = object$backend,
     required = c("^beta_0$", "^beta\\["),
     required_type = "pattern",
@@ -551,79 +567,56 @@ hmm_states.default <- function(object, ...) {
 hmm_states.dcvar_hmm_fit <- function(object, ...) {
   K <- object$K
   n_time_eff <- object$stan_data$n_time - 1L
+  hmm_vars <- c("gamma", "rho_state", "A", "obs_ll", "pi0", "rho_hmm")
 
-  .safe_draws <- function(var_name) {
-    tryCatch(
-      posterior::as_draws_matrix(.fit_draws(
-        object$fit, var_name, backend = object$backend,
-        required = .stan_output_group_pattern(var_name),
-        required_type = "pattern",
-        context = "hmm_states.dcvar_hmm_fit()",
-        output_type = "Stan output group"
-      )),
-      error = function(e) {
-        cli_abort("Failed to extract {.val {var_name}} draws: {e$message}")
-      }
-    )
-  }
+  all_draws <- posterior::as_draws_matrix(.fit_draws(
+    object$fit,
+    variables = hmm_vars,
+    backend = object$backend,
+    required = vapply(hmm_vars, .stan_output_group_pattern, character(1)),
+    required_type = "pattern",
+    context = "hmm_states.dcvar_hmm_fit()",
+    output_type = "Stan output group"
+  ))
+  draw_cols <- colnames(all_draws)
 
-  # State posteriors: gamma[t, k]
-  gamma_draws <- .safe_draws("gamma")
-
-  # Validate gamma columns exist upfront
   expected_gamma_cols <- paste0("gamma[", rep(seq_len(n_time_eff), K), ",", rep(seq_len(K), each = n_time_eff), "]")
-  missing_gamma <- setdiff(expected_gamma_cols, colnames(gamma_draws))
-  if (length(missing_gamma) > 0) {
+  missing_gamma <- setdiff(expected_gamma_cols, draw_cols)
+  if (length(missing_gamma) > 0L) {
     cli_abort("Expected gamma columns missing from draws: {.val {head(missing_gamma, 5)}}")
   }
 
-  gamma_mean <- matrix(NA_real_, n_time_eff, K)
-  for (k in 1:K) {
-    cols <- paste0("gamma[", seq_len(n_time_eff), ",", k, "]")
-    gamma_mean[, k] <- colMeans(gamma_draws[, cols, drop = FALSE])
-  }
+  gamma_mean <- matrix(
+    colMeans(all_draws[, expected_gamma_cols, drop = FALSE]),
+    nrow = n_time_eff, ncol = K
+  )
 
-  # State-specific rho
-  rho_state_draws <- .safe_draws("rho_state")
+  rho_state_cols <- paste0("rho_state[", seq_len(K), "]")
+  rho_state_draws <- all_draws[, rho_state_cols, drop = FALSE]
   rho_state_mean <- colMeans(rho_state_draws)
   rho_state_lower <- apply(rho_state_draws, 2, quantile, 0.025)
   rho_state_upper <- apply(rho_state_draws, 2, quantile, 0.975)
 
-  # Transition matrix
-  A_draws <- .safe_draws("A")
-
-  # Validate A columns exist upfront
   expected_A_cols <- paste0("A[", rep(seq_len(K), K), ",", rep(seq_len(K), each = K), "]")
-  missing_A <- setdiff(expected_A_cols, colnames(A_draws))
-  if (length(missing_A) > 0) {
+  missing_A <- setdiff(expected_A_cols, draw_cols)
+  if (length(missing_A) > 0L) {
     cli_abort("Expected transition matrix columns missing from draws: {.val {head(missing_A, 5)}}")
   }
+  A_mean <- matrix(
+    colMeans(all_draws[, expected_A_cols, drop = FALSE]),
+    nrow = K, ncol = K
+  )
 
-  A_mean <- matrix(NA_real_, K, K)
-  for (i in 1:K) {
-    for (j in 1:K) {
-      col <- paste0("A[", i, ",", j, "]")
-      A_mean[i, j] <- mean(A_draws[, col])
-    }
-  }
-
-  # MAP state sequence: Viterbi decoding on posterior-mean log quantities.
-  # (The previous most-frequent-sampled-path estimator degenerates to an
-  # arbitrary single draw's path when parameter uncertainty makes nearly all
-  # sampled paths unique.)
-  obs_ll_draws <- .safe_draws("obs_ll")
-  obs_ll_mean <- matrix(NA_real_, n_time_eff, K)
-  for (k in 1:K) {
-    cols <- paste0("obs_ll[", seq_len(n_time_eff), ",", k, "]")
-    obs_ll_mean[, k] <- colMeans(obs_ll_draws[, cols, drop = FALSE])
-  }
-  pi0_draws <- .safe_draws("pi0")
-  pi0_mean <- colMeans(pi0_draws[, paste0("pi0[", seq_len(K), "]"), drop = FALSE])
+  obs_ll_cols <- paste0("obs_ll[", rep(seq_len(n_time_eff), K), ",", rep(seq_len(K), each = n_time_eff), "]")
+  obs_ll_mean <- matrix(
+    colMeans(all_draws[, obs_ll_cols, drop = FALSE]),
+    nrow = n_time_eff, ncol = K
+  )
+  pi0_mean <- colMeans(all_draws[, paste0("pi0[", seq_len(K), "]"), drop = FALSE])
   viterbi_map <- .viterbi_path(obs_ll_mean, log(A_mean), log(pi0_mean))
 
-  # Posterior-averaged rho
-  rho_hmm_draws <- .safe_draws("rho_hmm")
-  rho_hmm_mean <- colMeans(rho_hmm_draws)
+  rho_hmm_cols <- paste0("rho_hmm[", seq_len(n_time_eff), "]")
+  rho_hmm_mean <- colMeans(all_draws[, rho_hmm_cols, drop = FALSE])
 
   list(
     gamma = gamma_mean,
@@ -660,52 +653,27 @@ var_params.dcvar_hmm_fit <- function(object, ...) {
 
   required_patterns <- c("^mu\\[", "^Phi_base\\[", "^rho_state\\[",
                          paste0("^", names(report), "\\["))
+  target_vars <- c("mu", "Phi_base", "rho_state", names(report))
   if (any(sw$phi_mask > 0L)) {
     required_patterns <- c(required_patterns, "^Phi_dev\\[")
+    target_vars <- c(target_vars, "Phi_dev")
   }
 
-  summ <- .fit_summary(
-    object$fit, variables = NULL, backend = object$backend,
-    required = required_patterns,
-    required_type = "pattern",
-    context = "var_params.dcvar_hmm_fit()",
-    output_type = "parameter group",
-    mean, sd,
-    ~posterior::quantile2(.x, probs = c(0.025, 0.975))
+  summ <- .summarise_var_param_fit(
+    object, target_vars, required_patterns, "var_params.dcvar_hmm_fit()"
   )
-  extract_param <- function(pattern) {
-    rows <- grep(pattern, summ$variable)
-    data.frame(
-      variable = summ$variable[rows],
-      mean = summ$mean[rows],
-      sd = summ$sd[rows],
-      q2.5 = summ$q2.5[rows],
-      q97.5 = summ$q97.5[rows]
-    )
-  }
-  extract_vars <- function(vars) {
-    rows <- match(vars, summ$variable)
-    rows <- rows[!is.na(rows)]
-    data.frame(
-      variable = summ$variable[rows],
-      mean = summ$mean[rows],
-      sd = summ$sd[rows],
-      q2.5 = summ$q2.5[rows],
-      q97.5 = summ$q97.5[rows]
-    )
-  }
 
   result <- list(
-    mu = extract_param("^mu\\["),
-    Phi = extract_param("^Phi_base\\[")
+    mu = .extract_param_pattern(summ, "^mu\\["),
+    Phi = .extract_param_pattern(summ, "^Phi_base\\[")
   )
   if (any(sw$phi_mask > 0L)) {
-    result$Phi_dev <- extract_param("^Phi_dev\\[")
+    result$Phi_dev <- .extract_param_pattern(summ, "^Phi_dev\\[")
   }
   for (nm in names(report)) {
-    result[[nm]] <- extract_vars(report[[nm]])
+    result[[nm]] <- .extract_param_exact(summ, report[[nm]])
   }
-  result$rho_state <- extract_param("^rho_state\\[")
+  result$rho_state <- .extract_param_pattern(summ, "^rho_state\\[")
   result
 }
 
@@ -752,7 +720,7 @@ hmm_state_params.dcvar_hmm_fit <- function(object, ...) {
   D <- object$stan_data$D
   sw <- object$switch
   margins_char <- object$margins_matrix
-  summ <- .fit_summary(object$fit, backend = object$backend)
+  summ <- .fit_means(object$fit, backend = object$backend)
   pm <- function(name) {
     row <- match(name, summ$variable)
     if (is.na(row)) NA_real_ else summ$mean[row]
@@ -855,19 +823,17 @@ random_effects.default <- function(object, ...) {
 #' @export
 random_effects.dcvar_multilevel_fit <- function(object, ...) {
   N <- object$N
-  unit_ids <- attr(object$stan_data, "ids")
-  if (is.null(unit_ids)) {
-    unit_ids <- seq_len(N)
-  }
+  unit_ids <- attr(object$stan_data, "ids") %||% seq_len(N)
+  req_vars <- paste0(
+    "phi_unit[",
+    rep(seq_len(N), each = 4L),
+    ",",
+    rep(seq_len(4L), times = N),
+    "]"
+  )
   summ <- .fit_summary(
-    object$fit, variables = NULL, backend = object$backend,
-    required = paste0(
-      "phi_unit[",
-      rep(seq_len(N), each = 4),
-      ",",
-      rep(seq_len(4), times = N),
-      "]"
-    ),
+    object$fit, variables = "phi_unit", backend = object$backend,
+    required = req_vars,
     required_type = "exact",
     context = "random_effects.dcvar_multilevel_fit()",
     output_type = "parameter",
@@ -875,34 +841,26 @@ random_effects.dcvar_multilevel_fit <- function(object, ...) {
     ~posterior::quantile2(.x, probs = c(0.025, 0.975))
   )
 
-  param_names <- c("phi11", "phi12", "phi21", "phi22")
-  results <- vector("list", N * 4)
-  idx <- 1
-
-  for (i in seq_len(N)) {
-    for (k in 1:4) {
-      var_name <- paste0("phi_unit[", i, ",", k, "]")
-      row <- which(summ$variable == var_name)
-      if (length(row) != 1L) {
-        cli_abort(c(
-          "{.fun random_effects} requires unit-specific VAR coefficients that are not present in the fitted model.",
-          "i" = "Missing parameter: {.val {var_name}}.",
-          "i" = "Custom Stan files must preserve the expected parameter names."
-        ))
-      }
-      results[[idx]] <- data.frame(
-        unit = unit_ids[i],
-        parameter = param_names[k],
-        mean = summ$mean[row],
-        sd = summ$sd[row],
-        q2.5 = summ$q2.5[row],
-        q97.5 = summ$q97.5[row]
-      )
-      idx <- idx + 1
-    }
+  rows <- match(req_vars, summ$variable)
+  if (anyNA(rows)) {
+    missing_var <- req_vars[which(is.na(rows))[1L]]
+    cli_abort(c(
+      "{.fun random_effects} requires unit-specific VAR coefficients that are not present in the fitted model.",
+      "i" = "Missing parameter: {.val {missing_var}}.",
+      "i" = "Custom Stan files must preserve the expected parameter names."
+    ))
   }
 
-  do.call(rbind, results)
+  param_names <- c("phi11", "phi12", "phi21", "phi22")
+  data.frame(
+    unit = rep(unit_ids, each = 4L),
+    parameter = rep(param_names, times = N),
+    mean = summ$mean[rows],
+    sd = summ$sd[rows],
+    q2.5 = summ$q2.5[rows],
+    q97.5 = summ$q97.5[rows],
+    row.names = NULL
+  )
 }
 
 
@@ -917,57 +875,36 @@ var_params.dcvar_multilevel_fit <- function(object, ...) {
   margins <- object$margins %||% "normal"
   mixed <- .uses_sem_multilevel_mixed_engine("multilevel", margins)
   engine_margins <- .sem_multilevel_engine_margins("multilevel", margins, 2L)
+  specs <- if (mixed) .mixed_margin_report_vars(engine_margins) else NULL
   scale_pattern <- if (mixed) {
-    paste0("^", names(.mixed_margin_report_vars(engine_margins)), "\\[")
+    paste0("^", names(specs), "\\[")
   } else if (identical(margins, "exponential")) {
     "^sigma_exp\\["
   } else {
     "^sigma\\["
   }
-  summ <- .fit_summary(
-    object$fit, variables = NULL, backend = object$backend,
-    required = c("^phi_bar\\[", "^tau_phi\\[", scale_pattern, "^rho$"),
-    required_type = "pattern",
-    context = "var_params.dcvar_multilevel_fit()",
-    output_type = "parameter group",
-    mean, sd,
-    ~posterior::quantile2(.x, probs = c(0.025, 0.975))
+  scale_roots <- if (mixed) names(specs) else if (identical(margins, "exponential")) "sigma_exp" else "sigma"
+
+  summ <- .summarise_var_param_fit(
+    object,
+    variables = c("phi_bar", "tau_phi", scale_roots, "rho"),
+    required_patterns = c("^phi_bar\\[", "^tau_phi\\[", scale_pattern, "^rho$"),
+    context = "var_params.dcvar_multilevel_fit()"
   )
-  extract_param <- function(pattern) {
-    rows <- grep(pattern, summ$variable)
-    data.frame(
-      variable = summ$variable[rows],
-      mean = summ$mean[rows],
-      sd = summ$sd[rows],
-      q2.5 = summ$q2.5[rows],
-      q97.5 = summ$q97.5[rows]
-    )
-  }
 
   scale_param <- if (mixed) {
-    specs <- .mixed_margin_report_vars(engine_margins)
-    lapply(specs, function(vars) {
-      rows <- match(vars, summ$variable)
-      rows <- rows[!is.na(rows)]
-      data.frame(
-        variable = summ$variable[rows],
-        mean = summ$mean[rows],
-        sd = summ$sd[rows],
-        q2.5 = summ$q2.5[rows],
-        q97.5 = summ$q97.5[rows]
-      )
-    })
+    lapply(specs, \(vars) .extract_param_exact(summ, vars))
   } else if (identical(margins, "exponential")) {
-    list(sigma_exp = extract_param("^sigma_exp\\["))
+    list(sigma_exp = .extract_param_pattern(summ, "^sigma_exp\\["))
   } else {
-    list(sigma = extract_param("^sigma\\["))
+    list(sigma = .extract_param_pattern(summ, "^sigma\\["))
   }
 
   c(list(
-    phi_bar = extract_param("^phi_bar\\["),
-    tau_phi = extract_param("^tau_phi\\[")
+    phi_bar = .extract_param_pattern(summ, "^phi_bar\\["),
+    tau_phi = .extract_param_pattern(summ, "^tau_phi\\[")
   ), scale_param, list(
-    rho = extract_param("^rho$")
+    rho = .extract_param_pattern(summ, "^rho$")
   ))
 }
 
@@ -1026,28 +963,12 @@ latent_states.dcvar_sem_fit <- function(object, probs = c(0.025, 0.5, 0.975), ..
   vars <- object$vars
   time_values <- .observed_time_values(object$stan_data)
 
-  results <- vector("list", 2)
-  for (d in 1:2) {
+  results <- lapply(1:2, function(d) {
     cols <- paste0("state[", seq_len(n_time_obs), ",", d, "]")
-    draws_d <- state_draws[, cols, drop = FALSE]
-
-    df <- data.frame(
-      time = time_values,
-      variable = vars[d],
-      mean = colMeans(draws_d),
-      sd = apply(draws_d, 2, sd)
-    )
-
-    quants <- apply(draws_d, 2, quantile, probs = probs)
-    if (is.null(dim(quants))) {
-      quants <- matrix(quants, nrow = 1)
-    }
-    for (i in seq_along(probs)) {
-      df[[paste0("q", probs[i] * 100)]] <- quants[i, ]
-    }
-
-    results[[d]] <- df
-  }
+    df <- .summarise_rho_draws(as.matrix(state_draws[, cols, drop = FALSE]), probs, time_values)
+    df$variable <- vars[d]
+    df[, c("time", "variable", setdiff(names(df), c("time", "variable"))), drop = FALSE]
+  })
 
   do.call(rbind, results)
 }
@@ -1059,60 +980,37 @@ var_params.dcvar_sem_fit <- function(object, ...) {
   margins <- object$margins %||% "normal"
   mixed <- .uses_sem_multilevel_mixed_engine("sem", margins)
   engine_margins <- .sem_multilevel_engine_margins("sem", margins, 2L)
+  specs <- if (mixed) .mixed_margin_report_vars(engine_margins) else NULL
   required_patterns <- c("^mu\\[", "^Phi\\[", "^rho$")
+  target_vars <- c("mu", "Phi", "rho")
   if (mixed) {
-    required_patterns <- c(required_patterns,
-                           paste0("^", names(.mixed_margin_report_vars(engine_margins)), "\\["))
+    required_patterns <- c(required_patterns, paste0("^", names(specs), "\\["))
+    target_vars <- c(target_vars, names(specs))
   } else if (identical(margins, "normal")) {
     required_patterns <- c(required_patterns, "^sigma\\[")
+    target_vars <- c(target_vars, "sigma")
   } else if (identical(margins, "exponential")) {
     required_patterns <- c(required_patterns, "^sigma_exp\\[")
+    target_vars <- c(target_vars, "sigma_exp")
   } else {
     cli_abort("Unsupported SEM margin type in {.fun var_params}: {.val {margins}}.")
   }
 
-  summ <- .fit_summary(
-    object$fit, variables = NULL, backend = object$backend,
-    required = required_patterns,
-    required_type = "pattern",
-    context = "var_params.dcvar_sem_fit()",
-    output_type = "parameter group",
-    mean, sd,
-    ~posterior::quantile2(.x, probs = c(0.025, 0.975))
+  summ <- .summarise_var_param_fit(
+    object, target_vars, required_patterns, "var_params.dcvar_sem_fit()"
   )
-  extract_param <- function(pattern) {
-    rows <- grep(pattern, summ$variable)
-    data.frame(
-      variable = summ$variable[rows],
-      mean = summ$mean[rows],
-      sd = summ$sd[rows],
-      q2.5 = summ$q2.5[rows],
-      q97.5 = summ$q97.5[rows]
-    )
-  }
 
   result <- list(
-    mu = extract_param("^mu\\["),
-    Phi = extract_param("^Phi\\["),
-    rho = extract_param("^rho$")
+    mu = .extract_param_pattern(summ, "^mu\\["),
+    Phi = .extract_param_pattern(summ, "^Phi\\["),
+    rho = .extract_param_pattern(summ, "^rho$")
   )
   scale_param <- if (mixed) {
-    specs <- .mixed_margin_report_vars(engine_margins)
-    lapply(specs, function(vars) {
-      rows <- match(vars, summ$variable)
-      rows <- rows[!is.na(rows)]
-      data.frame(
-        variable = summ$variable[rows],
-        mean = summ$mean[rows],
-        sd = summ$sd[rows],
-        q2.5 = summ$q2.5[rows],
-        q97.5 = summ$q97.5[rows]
-      )
-    })
+    lapply(specs, \(vars) .extract_param_exact(summ, vars))
   } else if (identical(margins, "normal")) {
-    list(sigma = extract_param("^sigma\\["))
+    list(sigma = .extract_param_pattern(summ, "^sigma\\["))
   } else {
-    list(sigma_exp = extract_param("^sigma_exp\\["))
+    list(sigma_exp = .extract_param_pattern(summ, "^sigma_exp\\["))
   }
 
   c(result[1:2], scale_param, result[3])
@@ -1122,32 +1020,7 @@ var_params.dcvar_sem_fit <- function(object, ...) {
 #' @rdname rho_trajectory
 #' @export
 rho_trajectory.dcvar_sem_fit <- function(object, probs = c(0.025, 0.1, 0.5, 0.9, 0.975), ...) {
-  # SEM has constant rho, expand to all n_time - 1 time points
-  rho_draws <- posterior::as_draws_matrix(.fit_draws(
-    object$fit, "rho", backend = object$backend,
-    required = "rho",
-    context = "rho_trajectory.dcvar_sem_fit()",
-    output_type = "transformed parameter"
-  ))
-  n_time_obs <- object$stan_data$n_time
-  n_time_eff <- n_time_obs - 1L
-
-  rho_mean <- mean(rho_draws[, 1])
-  rho_sd <- sd(rho_draws[, 1])
-  quants <- quantile(rho_draws[, 1], probs = probs)
-  time_values <- .observed_time_values(object$stan_data, drop_first = TRUE)
-
-  rho_summary <- data.frame(
-    time = time_values,
-    mean = rep(rho_mean, n_time_eff),
-    sd = rep(rho_sd, n_time_eff)
-  )
-
-  for (i in seq_along(probs)) {
-    rho_summary[[paste0("q", probs[i] * 100)]] <- rep(quants[i], n_time_eff)
-  }
-
-  rho_summary
+  .rho_trajectory_constant_impl(object, probs)
 }
 
 #' @rdname dependence_summary
@@ -1156,6 +1029,14 @@ dependence_summary.dcvar_sem_fit <- function(object, probs = c(0.025, 0.1, 0.5, 
   .dependence_summary_constant_impl(object, probs)
 }
 
+
+#' Internal: shared draw extractor for fit objects
+#' @noRd
+.draws_from_fit_object <- function(object, variable = NULL, format = "draws_array",
+                                   call = caller_env()) {
+  format <- arg_match(format, values = c("draws_array", "draws_matrix", "draws_df"), error_call = call)
+  .fit_draws(object$fit, variables = variable, format = format, backend = object$backend, call = call)
+}
 
 #' Extract posterior draws
 #'
@@ -1182,8 +1063,7 @@ draws.default <- function(object, ...) {
 #' @rdname draws
 #' @export
 draws.dcvar_model_fit <- function(object, variable = NULL, format = "draws_array", ...) {
-  format <- match.arg(format, c("draws_array", "draws_matrix", "draws_df"))
-  .fit_draws(object$fit, variables = variable, format = format, backend = object$backend)
+  .draws_from_fit_object(object, variable = variable, format = format)
 }
 
 
@@ -1232,48 +1112,20 @@ phi_trajectory.default <- function(object, ...) {
 #' @rdname phi_trajectory
 #' @export
 phi_trajectory.dcvar_tv_fit <- function(object, probs = c(0.025, 0.1, 0.5, 0.9, 0.975), ...) {
-  n_time_eff <- object$stan_data$n_time - 1L
-  time_values <- .observed_time_values(object$stan_data, drop_first = TRUE)
-
   if (isTRUE(object$tv_phi)) {
-    phi_draws <- posterior::as_draws_matrix(.fit_draws(
-      object$fit, "phi_t", backend = object$backend,
-      required = .stan_output_group_pattern("phi_t"),
-      required_type = "pattern",
-      context = "phi_trajectory.dcvar_tv_fit()",
-      output_type = "generated quantity"
-    ))
-    out <- lapply(1:4, function(k) {
-      cols <- paste0("phi_t[", seq_len(n_time_eff), ",", k, "]")
-      df <- .summarise_rho_draws(as.matrix(phi_draws[, cols, drop = FALSE]), probs, time_values)
-      df$coefficient <- .phi_tv_labels[k]
-      df
-    })
-  } else {
-    # Constant Phi: tile the baseline so the contract is flag-agnostic.
-    base_draws <- posterior::as_draws_matrix(.fit_draws(
-      object$fit, "Phi", backend = object$backend,
-      required = .stan_output_group_pattern("Phi"),
-      required_type = "pattern",
-      context = "phi_trajectory.dcvar_tv_fit()",
-      output_type = "parameter group"
-    ))
-    out <- lapply(1:4, function(k) {
-      one <- .summarise_rho_draws(
-        as.matrix(base_draws[, .phi_tv_baseline_cols[k], drop = FALSE]),
-        probs, time_values[1]
-      )
-      df <- one[rep(1L, n_time_eff), , drop = FALSE]
-      df$time <- time_values
-      rownames(df) <- NULL
-      df$coefficient <- .phi_tv_labels[k]
-      df
-    })
+    return(.phi_trajectory_tv_matrix(object, probs, "phi_trajectory.dcvar_tv_fit()"))
   }
-
-  out <- do.call(rbind, out)
-  rownames(out) <- NULL
-  out[, c("time", "coefficient", setdiff(names(out), c("time", "coefficient")))]
+  base_draws <- posterior::as_draws_matrix(.fit_draws(
+    object$fit, "Phi", backend = object$backend,
+    required = .stan_output_group_pattern("Phi"),
+    required_type = "pattern",
+    context = "phi_trajectory.dcvar_tv_fit()",
+    output_type = "parameter group"
+  ))
+  .phi_trajectory_tile_baseline(
+    base_draws, .phi_tv_baseline_cols, .phi_tv_labels, probs,
+    .observed_time_values(object$stan_data, drop_first = TRUE)
+  )
 }
 
 
@@ -1353,44 +1205,7 @@ sigma_trajectory.default <- function(object, ...) {
 #' @rdname sigma_trajectory
 #' @export
 sigma_trajectory.dcvar_tv_fit <- function(object, probs = c(0.025, 0.1, 0.5, 0.9, 0.975), ...) {
-  D <- object$stan_data$D
-  n_time_eff <- object$stan_data$n_time - 1L
-  time_values <- .observed_time_values(object$stan_data, drop_first = TRUE)
-  margins_vec <- rep(object$margins %||% "normal", length.out = D)
-
-  if (isTRUE(object$tv_sigma)) {
-    sigma_draws <- posterior::as_draws_matrix(.fit_draws(
-      object$fit, "sigma_t", backend = object$backend,
-      required = .stan_output_group_pattern("sigma_t"),
-      required_type = "pattern",
-      context = "sigma_trajectory.dcvar_tv_fit()",
-      output_type = "generated quantity"
-    ))
-    out <- lapply(seq_len(D), function(d) {
-      cols <- paste0("sigma_t[", seq_len(n_time_eff), ",", d, "]")
-      df <- .summarise_rho_draws(as.matrix(sigma_draws[, cols, drop = FALSE]), probs, time_values)
-      df$variable <- object$vars[d]
-      df
-    })
-  } else {
-    out <- lapply(seq_len(D), function(d) {
-      one <- .summarise_rho_draws(
-        .sigma_tv_baseline_draws(
-          object, margins_vec[d], d, "sigma_trajectory.dcvar_tv_fit()"
-        ),
-        probs, time_values[1]
-      )
-      df <- one[rep(1L, n_time_eff), , drop = FALSE]
-      df$time <- time_values
-      rownames(df) <- NULL
-      df$variable <- object$vars[d]
-      df
-    })
-  }
-
-  out <- do.call(rbind, out)
-  rownames(out) <- NULL
-  out[, c("time", "variable", setdiff(names(out), c("time", "variable")))]
+  .sigma_trajectory_tv_generic(object, probs, "sigma_trajectory.dcvar_tv_fit()")
 }
 
 
@@ -1399,54 +1214,41 @@ sigma_trajectory.dcvar_tv_fit <- function(object, probs = c(0.025, 0.1, 0.5, 0.9
 var_params.dcvar_tv_fit <- function(object, ...) {
   D <- object$stan_data$D
   margins_vec <- rep(object$margins %||% "normal", length.out = D)
-  margin_groups <- names(.mixed_margin_report_vars(margins_vec))
+  specs <- .mixed_margin_report_vars(margins_vec)
+  margin_groups <- names(specs)
 
   required_patterns <- c("^mu\\[", "^Phi\\[", "^sigma_omega$",
                          paste0("^", margin_groups, "\\["))
+  target_vars <- c("mu", "Phi", "sigma_omega", margin_groups)
   if (isTRUE(object$tv_phi)) {
     required_patterns <- c(required_patterns, "^tau_phi\\[")
+    target_vars <- c(target_vars, "tau_phi")
   }
   if (isTRUE(object$tv_sigma)) {
     required_patterns <- c(required_patterns, "^tau_sigma\\[")
+    target_vars <- c(target_vars, "tau_sigma")
   }
 
-  summ <- .fit_summary(
-    object$fit, variables = NULL, backend = object$backend,
-    required = required_patterns,
-    required_type = "pattern",
-    context = "var_params.dcvar_tv_fit()",
-    output_type = "parameter group",
-    mean, sd,
-    ~posterior::quantile2(.x, probs = c(0.025, 0.975))
+  summ <- .summarise_var_param_fit(
+    object, target_vars, required_patterns, "var_params.dcvar_tv_fit()"
   )
-  extract_param <- function(pattern) {
-    rows <- grep(pattern, summ$variable)
-    data.frame(
-      variable = summ$variable[rows],
-      mean = summ$mean[rows],
-      sd = summ$sd[rows],
-      q2.5 = summ$q2.5[rows],
-      q97.5 = summ$q97.5[rows]
-    )
-  }
 
   result <- list(
-    mu = extract_param("^mu\\["),
-    Phi = extract_param("^Phi\\[")
+    mu = .extract_param_pattern(summ, "^mu\\["),
+    Phi = .extract_param_pattern(summ, "^Phi\\[")
   )
   for (group in margin_groups) {
-    result[[group]] <- extract_param(paste0("^", group, "\\["))
+    result[[group]] <- .extract_param_exact(summ, specs[[group]])
   }
   if (isTRUE(object$tv_phi)) {
-    tau_phi <- extract_param("^tau_phi\\[")
-    # Stan indexes tau_phi by active position; relabel by coefficient name.
+    tau_phi <- .extract_param_pattern(summ, "^tau_phi\\[")
     tau_phi$variable <- paste0("tau_phi[", .tv_active_phi_coefs(object), "]")
     result$tau_phi <- tau_phi
   }
   if (isTRUE(object$tv_sigma)) {
-    result$tau_sigma <- extract_param("^tau_sigma\\[")
+    result$tau_sigma <- .extract_param_pattern(summ, "^tau_sigma\\[")
   }
-  result$sigma_omega <- extract_param("^sigma_omega$")
+  result$sigma_omega <- .extract_param_pattern(summ, "^sigma_omega$")
   result
 }
 
@@ -1458,28 +1260,13 @@ var_params.dcvar_tv_fit <- function(object, ...) {
 #' @rdname rho_trajectory
 #' @export
 rho_trajectory.dcvar_sem_tv_fit <- function(object, probs = c(0.025, 0.1, 0.5, 0.9, 0.975), ...) {
-  rho_draws <- posterior::as_draws_matrix(.fit_draws(
-    object$fit, "rho", backend = object$backend,
-    required = .stan_output_group_pattern("rho"),
-    required_type = "pattern",
-    context = "rho_trajectory.dcvar_sem_tv_fit()",
-    output_type = "transformed parameter group"
-  ))
-  .summarise_rho_draws(rho_draws, probs, .observed_time_values(object$stan_data, drop_first = TRUE))
+  .rho_trajectory_dynamic_impl(object, probs, "rho_trajectory.dcvar_sem_tv_fit()")
 }
 
 #' @rdname dependence_summary
 #' @export
 dependence_summary.dcvar_sem_tv_fit <- function(object, probs = c(0.025, 0.1, 0.5, 0.9, 0.975), ...) {
-  rho_draws <- posterior::as_draws_matrix(.fit_draws(
-    object$fit, "rho", backend = object$backend,
-    required = .stan_output_group_pattern("rho"),
-    required_type = "pattern",
-    context = "dependence_summary.dcvar_sem_tv_fit()",
-    output_type = "transformed parameter group"
-  ))
-  .summarise_rho_draws(2 / pi * asin(rho_draws), probs,
-                       .observed_time_values(object$stan_data, drop_first = TRUE))
+  .dependence_summary_dynamic_impl(object, probs, "dependence_summary.dcvar_sem_tv_fit()")
 }
 
 #' @rdname rho_trajectory
@@ -1626,7 +1413,7 @@ phi_trajectory.dcvar_multilevel_tv_fit <- function(object, probs = c(0.025, 0.1,
 }
 
 .sigma_trajectory_tv_generic <- function(object, probs, context) {
-  D <- 2L
+  D <- object$stan_data$D %||% 2L
   n_time_eff <- object$stan_data$n_time - 1L
   time_values <- .observed_time_values(object$stan_data, drop_first = TRUE)
   margins_vec <- rep(object$margins %||% "normal", length.out = D)
@@ -1677,92 +1464,79 @@ sigma_trajectory.dcvar_multilevel_tv_fit <- function(object, probs = c(0.025, 0.
   .sigma_trajectory_tv_generic(object, probs, "sigma_trajectory.dcvar_multilevel_tv_fit()")
 }
 
-.tv_margin_groups <- function(object, D = 2L) {
-  names(.mixed_margin_report_vars(rep(object$margins %||% "normal", length.out = D)))
-}
-
 #' @rdname var_params
 #' @export
 var_params.dcvar_sem_tv_fit <- function(object, ...) {
-  margin_groups <- .tv_margin_groups(object, 2L)
+  specs <- .mixed_margin_report_vars(rep(object$margins %||% "normal", length.out = 2L))
+  margin_groups <- names(specs)
   required_patterns <- c("^mu\\[", "^Phi\\[", "^rho\\[", "^sigma_omega$",
                          paste0("^", margin_groups, "\\["))
-  if (isTRUE(object$tv_phi)) required_patterns <- c(required_patterns, "^tau_phi\\[")
-  if (isTRUE(object$tv_sigma)) required_patterns <- c(required_patterns, "^tau_sigma\\[")
-
-  summ <- .fit_summary(
-    object$fit, variables = NULL, backend = object$backend,
-    required = required_patterns,
-    required_type = "pattern",
-    context = "var_params.dcvar_sem_tv_fit()",
-    output_type = "parameter group",
-    mean, sd,
-    ~posterior::quantile2(.x, probs = c(0.025, 0.975))
-  )
-  extract_param <- function(pattern) {
-    rows <- grep(pattern, summ$variable)
-    data.frame(
-      variable = summ$variable[rows],
-      mean = summ$mean[rows],
-      sd = summ$sd[rows],
-      q2.5 = summ$q2.5[rows],
-      q97.5 = summ$q97.5[rows]
-    )
+  target_vars <- c("mu", "Phi", "rho", "sigma_omega", margin_groups)
+  if (isTRUE(object$tv_phi)) {
+    required_patterns <- c(required_patterns, "^tau_phi\\[")
+    target_vars <- c(target_vars, "tau_phi")
+  }
+  if (isTRUE(object$tv_sigma)) {
+    required_patterns <- c(required_patterns, "^tau_sigma\\[")
+    target_vars <- c(target_vars, "tau_sigma")
   }
 
-  result <- list(mu = extract_param("^mu\\["), Phi = extract_param("^Phi\\["))
-  for (group in margin_groups) result[[group]] <- extract_param(paste0("^", group, "\\["))
-  result$sigma_omega <- extract_param("^sigma_omega$")
+  summ <- .summarise_var_param_fit(
+    object, target_vars, required_patterns, "var_params.dcvar_sem_tv_fit()"
+  )
+
+  result <- list(
+    mu = .extract_param_pattern(summ, "^mu\\["),
+    Phi = .extract_param_pattern(summ, "^Phi\\[")
+  )
+  for (group in margin_groups) {
+    result[[group]] <- .extract_param_exact(summ, specs[[group]])
+  }
+  result$sigma_omega <- .extract_param_pattern(summ, "^sigma_omega$")
   if (isTRUE(object$tv_phi)) {
-    tau_phi <- extract_param("^tau_phi\\[")
+    tau_phi <- .extract_param_pattern(summ, "^tau_phi\\[")
     tau_phi$variable <- paste0("tau_phi[", .tv_active_phi_coefs(object), "]")
     result$tau_phi <- tau_phi
   }
-  if (isTRUE(object$tv_sigma)) result$tau_sigma <- extract_param("^tau_sigma\\[")
-  result$rho <- extract_param("^rho\\[")
+  if (isTRUE(object$tv_sigma)) result$tau_sigma <- .extract_param_pattern(summ, "^tau_sigma\\[")
+  result$rho <- .extract_param_pattern(summ, "^rho\\[")
   result
 }
 
 #' @rdname var_params
 #' @export
 var_params.dcvar_multilevel_tv_fit <- function(object, ...) {
-  margin_groups <- .tv_margin_groups(object, 2L)
+  specs <- .mixed_margin_report_vars(rep(object$margins %||% "normal", length.out = 2L))
+  margin_groups <- names(specs)
   required_patterns <- c("^phi_bar\\[", "^tau_phi\\[", "^rho$",
                          paste0("^", margin_groups, "\\["))
-  if (isTRUE(object$tv_phi)) required_patterns <- c(required_patterns, "^tau_phi_tv\\[")
-  if (isTRUE(object$tv_sigma)) required_patterns <- c(required_patterns, "^tau_sigma\\[")
-
-  summ <- .fit_summary(
-    object$fit, variables = NULL, backend = object$backend,
-    required = required_patterns,
-    required_type = "pattern",
-    context = "var_params.dcvar_multilevel_tv_fit()",
-    output_type = "parameter group",
-    mean, sd,
-    ~posterior::quantile2(.x, probs = c(0.025, 0.975))
-  )
-  extract_param <- function(pattern) {
-    rows <- grep(pattern, summ$variable)
-    data.frame(
-      variable = summ$variable[rows],
-      mean = summ$mean[rows],
-      sd = summ$sd[rows],
-      q2.5 = summ$q2.5[rows],
-      q97.5 = summ$q97.5[rows]
-    )
+  target_vars <- c("phi_bar", "tau_phi", "rho", margin_groups)
+  if (isTRUE(object$tv_phi)) {
+    required_patterns <- c(required_patterns, "^tau_phi_tv\\[")
+    target_vars <- c(target_vars, "tau_phi_tv")
+  }
+  if (isTRUE(object$tv_sigma)) {
+    required_patterns <- c(required_patterns, "^tau_sigma\\[")
+    target_vars <- c(target_vars, "tau_sigma")
   }
 
-  result <- list(
-    phi_bar = extract_param("^phi_bar\\["),
-    tau_phi = extract_param("^tau_phi\\[")
+  summ <- .summarise_var_param_fit(
+    object, target_vars, required_patterns, "var_params.dcvar_multilevel_tv_fit()"
   )
-  for (group in margin_groups) result[[group]] <- extract_param(paste0("^", group, "\\["))
-  result$rho <- extract_param("^rho$")
+
+  result <- list(
+    phi_bar = .extract_param_pattern(summ, "^phi_bar\\["),
+    tau_phi = .extract_param_pattern(summ, "^tau_phi\\[")
+  )
+  for (group in margin_groups) {
+    result[[group]] <- .extract_param_exact(summ, specs[[group]])
+  }
+  result$rho <- .extract_param_pattern(summ, "^rho$")
   if (isTRUE(object$tv_phi)) {
-    tau_phi_tv <- extract_param("^tau_phi_tv\\[")
+    tau_phi_tv <- .extract_param_pattern(summ, "^tau_phi_tv\\[")
     tau_phi_tv$variable <- paste0("tau_phi_tv[", .tv_active_phi_coefs(object), "]")
     result$tau_phi_tv <- tau_phi_tv
   }
-  if (isTRUE(object$tv_sigma)) result$tau_sigma <- extract_param("^tau_sigma\\[")
+  if (isTRUE(object$tv_sigma)) result$tau_sigma <- .extract_param_pattern(summ, "^tau_sigma\\[")
   result
 }

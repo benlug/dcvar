@@ -36,11 +36,6 @@ reference:
       - random_effects
       - latent_states
       - draws
-      - coef.dcvar_fit
-      - coef.dcvar_hmm_fit
-      - coef.dcvar_constant_fit
-      - coef.dcvar_multilevel_fit
-      - coef.dcvar_sem_fit
       - fitted.dcvar_model_fit
       - predict.dcvar_model_fit
       - as.data.frame.dcvar_model_fit
@@ -125,7 +120,9 @@ reference:
       - print.dcvar_constant_summary
       - print.dcvar_covariate_summary
       - print.dcvar_multilevel_summary
+      - print.dcvar_multilevel_tv_summary
       - print.dcvar_sem_summary
+      - print.dcvar_sem_tv_summary
       - print.dcvar_applicability
 
   - title: Utilities

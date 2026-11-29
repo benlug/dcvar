@@ -10,23 +10,16 @@ new_dcvar_multilevel_fit <- function(fit, stan_data, N, vars, centered,
                                      margins = "normal",
                                      skew_direction = NULL,
                                      backend = "rstan") {
-  structure(
-    list(
-      fit = fit,
-      stan_data = stan_data,
-      model = "multilevel",
-      N = N,
-      vars = vars,
-      standardized = standardized,
-      margins = margins,
-      skew_direction = skew_direction,
-      centered = centered,
-      person_means = person_means,
-      backend = backend,
-      priors = priors,
-      meta = meta
-    ),
-    class = c("dcvar_multilevel_fit", "dcvar_model_fit")
+  .new_dcvar_model_fit(
+    fit = fit, stan_data = stan_data, model = "multilevel", vars = vars,
+    class = c("dcvar_multilevel_fit", "dcvar_model_fit"),
+    backend = backend, priors = priors, meta = meta,
+    N = N,
+    standardized = standardized,
+    margins = margins,
+    skew_direction = skew_direction,
+    centered = centered,
+    person_means = person_means
   )
 }
 
@@ -42,26 +35,20 @@ new_dcvar_multilevel_tv_fit <- function(fit, stan_data, N, vars, centered,
                                         tv_sigma = FALSE,
                                         backend = "rstan") {
   phi_tv_mask <- phi_tv_mask %||% .resolve_phi_tv_mask(tv_phi)
-  out <- new_dcvar_multilevel_fit(
-    fit = fit,
-    stan_data = stan_data,
+  .new_dcvar_model_fit(
+    fit = fit, stan_data = stan_data, model = "multilevel_tv", vars = vars,
+    class = c("dcvar_multilevel_tv_fit", "dcvar_multilevel_fit", "dcvar_model_fit"),
+    backend = backend, priors = priors, meta = meta,
     N = N,
-    vars = vars,
-    centered = centered,
-    person_means = person_means,
-    priors = priors,
-    meta = meta,
     standardized = standardized,
     margins = margins,
     skew_direction = skew_direction,
-    backend = backend
+    centered = centered,
+    person_means = person_means,
+    tv_phi = isTRUE(sum(phi_tv_mask) > 0L),
+    phi_tv_mask = phi_tv_mask,
+    tv_sigma = isTRUE(tv_sigma)
   )
-  out$model <- "multilevel_tv"
-  out$tv_phi <- isTRUE(sum(phi_tv_mask) > 0L)
-  out$phi_tv_mask <- phi_tv_mask
-  out$tv_sigma <- isTRUE(tv_sigma)
-  class(out) <- c("dcvar_multilevel_tv_fit", "dcvar_multilevel_fit", "dcvar_model_fit")
-  out
 }
 
 
@@ -209,10 +196,7 @@ print.dcvar_multilevel_summary <- function(x, ...) {
     print(x$var_params$rho[, c("variable", "mean", "q2.5", "q97.5")], row.names = FALSE)
   }
 
-  cat("\nDiagnostics:\n")
-  cat(sprintf("  Divergences: %d\n", x$diagnostics$n_divergent))
-  cat(sprintf("  Max Rhat: %.3f\n", x$diagnostics$max_rhat))
-  cat(sprintf("  Min ESS bulk: %.0f\n", x$diagnostics$min_ess_bulk))
+  .print_diagnostics_summary(x$diagnostics)
 
   invisible(x)
 }
@@ -255,10 +239,7 @@ print.dcvar_multilevel_tv_summary <- function(x, ...) {
   }
   .print_margin_params(x$var_params)
 
-  cat("\nDiagnostics:\n")
-  cat(sprintf("  Divergences: %d\n", x$diagnostics$n_divergent))
-  cat(sprintf("  Max Rhat: %.3f\n", x$diagnostics$max_rhat))
-  cat(sprintf("  Min ESS bulk: %.0f\n", x$diagnostics$min_ess_bulk))
+  .print_diagnostics_summary(x$diagnostics)
 
   invisible(x)
 }
@@ -283,7 +264,7 @@ print.dcvar_multilevel_tv_summary <- function(x, ...) {
 #' @return A named list of posterior means.
 #' @export
 coef.dcvar_multilevel_fit <- function(object, ...) {
-  summ <- .fit_summary(object$fit, backend = object$backend)
+  summ <- .fit_means(object$fit, backend = object$backend)
   margins <- object$margins %||% "normal"
   scale_coef <- if (.uses_sem_multilevel_mixed_engine("multilevel", margins)) {
     .extract_margin_coefs(
@@ -305,9 +286,11 @@ coef.dcvar_multilevel_fit <- function(object, ...) {
 }
 
 
+#' @describeIn dcvar_multilevel_fit-methods Extract posterior means of TV
+#'   multilevel population parameters and random-walk innovation SDs.
 #' @export
 coef.dcvar_multilevel_tv_fit <- function(object, ...) {
-  summ <- .fit_summary(object$fit, backend = object$backend)
+  summ <- .fit_means(object$fit, backend = object$backend)
   margins_vec <- rep(object$margins %||% "normal", length.out = 2L)
   margin_coefs <- .extract_margin_coefs(summ, margins_vec)
   result <- list(
@@ -336,7 +319,7 @@ coef.dcvar_multilevel_tv_fit <- function(object, ...) {
 plot.dcvar_multilevel_fit <- function(x,
                                       type = c("random_effects", "diagnostics"),
                                       ...) {
-  type <- match.arg(type)
+  type <- arg_match(type)
   switch(type,
     random_effects = plot_random_effects(x, ...),
     diagnostics = plot_diagnostics(x, ...)

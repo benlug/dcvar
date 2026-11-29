@@ -1,3 +1,21 @@
+#' Construct a dcvar_causal_sem_fit object
+#' @noRd
+new_dcvar_causal_sem_fit <- function(fit, model, backend, stan_data, priors,
+                                     meta, sampling) {
+  structure(
+    list(
+      fit = fit,
+      model = model,
+      backend = backend,
+      stan_data = stan_data,
+      priors = priors,
+      meta = meta,
+      sampling = sampling
+    ),
+    class = "dcvar_causal_sem_fit"
+  )
+}
+
 #' Methods for a Bayesian causal SEM fit
 #'
 #' @param x,object A `dcvar_causal_sem_fit` object.
@@ -57,8 +75,7 @@ coef.dcvar_causal_sem_fit <- function(object, ...) {
 #' @export
 draws.dcvar_causal_sem_fit <- function(object, variable = NULL,
                                        format = "draws_array", ...) {
-  format <- match.arg(format, c("draws_array", "draws_matrix", "draws_df"))
-  .fit_draws(object$fit, variables = variable, format = format, backend = object$backend)
+  .draws_from_fit_object(object, variable = variable, format = format)
 }
 
 #' List interpretable parameter groups
@@ -158,11 +175,9 @@ predict.dcvar_causal_sem_fit <- function(object, newdata = NULL,
                                          type = c("outcome", "indicators", "latent", "mediator"),
                                          summary = FALSE, level = 0.95, ...) {
   if (!is.null(newdata)) cli_abort("New data predictions are not available for causal SEM fits.")
-  type <- match.arg(type)
+  type <- arg_match(type)
   .validate_interval_level(level, "level")
-  if (!is.logical(summary) || length(summary) != 1L || is.na(summary)) {
-    cli_abort("{.arg summary} must be TRUE or FALSE.")
-  }
+  .validate_scalar_logical(summary, "summary")
   if (type == "mediator" && !object$model %in% c("latent_mediator", "latent_mediator_baseline")) {
     cli_abort("Mediator predictions require a mediation model.")
   }

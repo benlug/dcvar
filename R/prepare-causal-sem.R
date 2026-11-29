@@ -48,8 +48,8 @@ prepare_causal_sem_data <- function(data, model, treatment, control = 0,
     cli_abort("Data columns must have unique non-empty names.")
   }
   data <- as.data.frame(data)
-  .causal_sem_validate_flag(standardize, "standardize")
-  .causal_sem_validate_flag(prior_only, "prior_only")
+  .validate_scalar_logical(standardize, "standardize")
+  .validate_scalar_logical(prior_only, "prior_only")
   target_weights <- .causal_sem_validate_weights(target_weights)
   .causal_sem_validate_name(treatment, "treatment")
   roles <- list(outcome = outcome, covariate = covariate, mediator = mediator,
@@ -157,7 +157,7 @@ prepare_causal_sem_data <- function(data, model, treatment, control = 0,
     }
     stan_data[[role_fields[[role]]]] <- as.numeric(value)
   }
-  stan_data <- c(stan_data, .causal_sem_stan_priors(priors), list(
+  stan_data <- c(stan_data, .causal_sem_stan_priors(priors, validated = TRUE), list(
     prior_only = as.integer(prior_only), target_weights = target_weights
   ))
   list(stan_data = stan_data, meta = list(
@@ -170,28 +170,23 @@ prepare_causal_sem_data <- function(data, model, treatment, control = 0,
 
 #' Internal: validate a causal SEM role name
 #' @noRd
-.causal_sem_validate_name <- function(value, role) {
+.causal_sem_validate_name <- function(value, role, call = caller_env()) {
   if (!is.character(value) || length(value) != 1L || is.na(value) || !nzchar(value)) {
-    cli_abort("Role {.val {role}} must be one non-empty column or latent name.")
-  }
-}
-
-#' Internal: validate a causal SEM flag
-#' @noRd
-.causal_sem_validate_flag <- function(value, name) {
-  if (!is.logical(value) || length(value) != 1L || is.na(value)) {
-    cli_abort("{.arg {name}} must be TRUE or FALSE.")
+    cli_abort("Role {.val {role}} must be one non-empty column or latent name.", call = call)
   }
 }
 
 #' Internal: validate target population weights
 #' @noRd
-.causal_sem_validate_weights <- function(target_weights) {
-  if (!is.numeric(target_weights) || !is.null(dim(target_weights)) ||
-      length(target_weights) != 2L ||
+.causal_sem_validate_weights <- function(target_weights, call = caller_env()) {
+  if (!is.numeric(target_weights) || is.logical(target_weights) ||
+      !is.null(dim(target_weights)) || length(target_weights) != 2L ||
       any(!is.finite(target_weights)) || any(target_weights < 0) ||
       abs(sum(target_weights) - 1) > 1e-8) {
-    cli_abort("{.arg target_weights} must contain two non-negative weights that sum to one.")
+    cli_abort(
+      "{.arg target_weights} must contain two non-negative weights that sum to one.",
+      call = call
+    )
   }
   unname(as.numeric(target_weights / sum(target_weights)))
 }

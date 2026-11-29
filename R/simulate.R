@@ -2,22 +2,6 @@
 # Data Simulation
 # ============================================================================
 
-#' Internal: validate a positive finite scalar for simulation inputs
-#' @noRd
-.simulate_validate_positive_scalar <- function(x, arg_name) {
-  if (!is.numeric(x) || length(x) != 1L || !is.finite(x) || x <= 0) {
-    cli_abort("{.arg {arg_name}} must be a single positive finite numeric value.")
-  }
-}
-
-#' Internal: validate a finite numeric vector for simulation inputs
-#' @noRd
-.simulate_validate_numeric_vector <- function(x, arg_name) {
-  if (!is.numeric(x) || length(x) == 0L || any(!is.finite(x))) {
-    cli_abort("{.arg {arg_name}} must be a non-empty finite numeric vector.")
-  }
-}
-
 #' Internal: normalise a (possibly time-varying) trajectory specification
 #'
 #' Accepts an `(n_time - 1) x k` matrix, a list of `k` length-`(n_time - 1)`
@@ -156,21 +140,22 @@ simulate_dcvar <- function(n_time,
                            sigma_trajectory = NULL,
                            tv_sigma_k = NULL,
                            seed = NULL) {
-  if (!is.null(seed)) set.seed(seed)
-  if (!is.numeric(n_time) || length(n_time) != 1 || n_time != as.integer(n_time) || n_time < 2) {
+  .validate_seed(seed)
+  if (!is.numeric(n_time) || length(n_time) != 1L || !is.finite(n_time) ||
+      n_time != as.integer(n_time) || n_time < 2) {
     cli_abort("{.arg n_time} must be an integer >= 2, got {.val {n_time}}.")
   }
 
-  if (length(rho_trajectory) != n_time - 1L) {
+  if (!is.numeric(rho_trajectory) || length(rho_trajectory) != n_time - 1L) {
     cli_abort(
       "{.arg rho_trajectory} must have length n_time - 1 = {n_time - 1}, got {length(rho_trajectory)}."
     )
   }
-  if (any(abs(rho_trajectory) > 1)) {
+  if (any(!is.finite(rho_trajectory)) || any(abs(rho_trajectory) > 1)) {
     cli_abort("{.arg rho_trajectory} values must be in [-1, 1].")
   }
   if (!is.null(tv_sigma_k)) {
-    .simulate_validate_positive_scalar(tv_sigma_k, "tv_sigma_k")
+    .validate_positive_scalar(tv_sigma_k, "tv_sigma_k")
   }
 
   D <- length(mu)
@@ -179,6 +164,7 @@ simulate_dcvar <- function(n_time,
       "{.fun simulate_dcvar} currently supports bivariate (D = 2) models only, got D = {D}."
     )
   }
+  .validate_numeric_vector(mu, "mu")
   if (!is.null(phi_trajectory) && !missing(Phi)) {
     cli_abort("Supply either {.arg Phi} (constant) or {.arg phi_trajectory} (time-varying), not both.")
   }
@@ -215,19 +201,7 @@ simulate_dcvar <- function(n_time,
     if (any(m <= 0)) {
       cli_abort("{.arg sigma_trajectory} values must be positive.")
     }
-    # A non-constant scale path on a shifted exp/gamma dimension requires the
-    # soft-barrier generative model, which the user opts into with tv_sigma_k
-    # (matching dcvar(tv_sigma = TRUE, tv_sigma_k = ...)).
-    if (is.null(tv_sigma_k)) {
-      for (d in seq_len(D)) {
-        if (margins_vec[d] %in% c("exponential", "gamma") && length(unique(m[, d])) > 1L) {
-          cli_abort(c(
-            "{.arg sigma_trajectory} is not constant on dimension {d} ({.val {margins_vec[d]}} margin).",
-            "i" = "Set {.arg tv_sigma_k} (e.g. the value passed to {.code dcvar(tv_sigma = TRUE)}) to simulate from the soft-barrier model, or keep the scale constant."
-          ))
-        }
-      }
-    }
+    .validate_tv_sigma_barrier(m, margins_vec, tv_sigma_k)
     m
   }
 
@@ -238,7 +212,7 @@ simulate_dcvar <- function(n_time,
 
   # Normal dimensions use sigma_eps
   if (any(margins_vec == "normal")) {
-    .simulate_validate_numeric_vector(sigma_eps, "sigma_eps")
+    .validate_numeric_vector(sigma_eps, "sigma_eps")
     if (length(sigma_eps) != D) {
       cli_abort("{.arg sigma_eps} must have length {.val {D}}, got {.val {length(sigma_eps)}}.")
     }
@@ -249,7 +223,7 @@ simulate_dcvar <- function(n_time,
   # Skew-normal dimensions use a per-dimension alpha
   if (any(margins_vec == "skew_normal")) {
     alpha <- skew_params$alpha %||% rep(0, D)
-    .simulate_validate_numeric_vector(alpha, "skew_params$alpha")
+    .validate_numeric_vector(alpha, "skew_params$alpha")
     if (length(alpha) != D) {
       cli_abort("{.arg skew_params$alpha} must have length {.val {D}}, got {.val {length(alpha)}}.")
     }
@@ -258,9 +232,11 @@ simulate_dcvar <- function(n_time,
   # Gamma dimensions use a shared shape
   if (any(margins_vec == "gamma")) {
     gamma_shape <- skew_params$shape %||% 1
-    .simulate_validate_positive_scalar(gamma_shape, "skew_params$shape")
+    .validate_positive_scalar(gamma_shape, "skew_params$shape")
     skew_params$shape <- gamma_shape
   }
+
+  if (!is.null(seed)) set.seed(seed)
 
   # Constant per-dimension scales used when no sigma_trajectory is supplied:
   # the innovation SD for normal dims, unit scale otherwise.

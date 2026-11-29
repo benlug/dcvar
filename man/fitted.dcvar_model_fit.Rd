@@ -2,6 +2,7 @@
 % Please edit documentation in R/predict.R
 \name{fitted.dcvar_model_fit}
 \alias{fitted.dcvar_model_fit}
+\alias{fitted.dcvar_hmm_fit}
 \alias{fitted.dcvar_multilevel_fit}
 \alias{fitted.dcvar_multilevel_tv_fit}
 \alias{fitted.dcvar_sem_fit}
@@ -9,6 +10,8 @@
 \title{Fitted values from a copula VAR model}
 \usage{
 \method{fitted}{dcvar_model_fit}(object, type = c("link", "response"), ...)
+
+\method{fitted}{dcvar_hmm_fit}(object, type = c("link", "response"), ...)
 
 \method{fitted}{dcvar_multilevel_fit}(object, type = c("link", "response"), ...)
 

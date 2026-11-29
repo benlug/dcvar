@@ -7,6 +7,7 @@
 \alias{print.dcvar_sem_tv_fit}
 \alias{summary.dcvar_sem_tv_fit}
 \alias{coef.dcvar_sem_fit}
+\alias{coef.dcvar_sem_tv_fit}
 \alias{plot.dcvar_sem_fit}
 \title{S3 methods for dcvar_sem_fit objects}
 \usage{
@@ -19,6 +20,8 @@
 \method{summary}{dcvar_sem_tv_fit}(object, probs = c(0.025, 0.5, 0.975), ...)
 
 \method{coef}{dcvar_sem_fit}(object, ...)
+
+\method{coef}{dcvar_sem_tv_fit}(object, ...)
 
 \method{plot}{dcvar_sem_fit}(x, type = c("latent_states", "rho", "diagnostics"), ...)
 }
@@ -59,6 +62,9 @@ S3 methods for dcvar_sem_fit objects
 
 \item \code{coef(dcvar_sem_fit)}: Extract posterior means of
 latent VAR coefficients.
+
+\item \code{coef(dcvar_sem_tv_fit)}: Extract posterior means of TV SEM
+latent baselines and random-walk innovation SDs.
 
 \item \code{plot(dcvar_sem_fit)}: Dispatch to a plot type.
 

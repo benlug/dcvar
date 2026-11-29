@@ -2,6 +2,15 @@
 # Trajectory Generation Functions
 # ============================================================================
 
+#' Internal: validate n_time >= 2 for trajectory generators
+#' @noRd
+.trajectory_validate_n_time <- function(n_time, call = caller_env()) {
+  if (!is.numeric(n_time) || length(n_time) != 1L || !is.finite(n_time) || n_time < 2) {
+    cli_abort("{.arg n_time} must be >= 2, got {.val {n_time}}.", call = call)
+  }
+  invisible(TRUE)
+}
+
 #' Internal: validate a rho scalar in `[-1, 1]`
 #' @noRd
 .trajectory_validate_rho_scalar <- function(x, arg_name) {
@@ -59,7 +68,7 @@
 #' @examples
 #' rho_constant(100, rho = 0.5)
 rho_constant <- function(n_time, rho = 0.5) {
-  if (n_time < 2) cli_abort("{.arg n_time} must be >= 2, got {.val {n_time}}.")
+  .trajectory_validate_n_time(n_time)
   .trajectory_validate_rho_scalar(rho, "rho")
   rep(rho, n_time - 1)
 }
@@ -82,7 +91,7 @@ rho_constant <- function(n_time, rho = 0.5) {
 #' rho_decreasing(100)
 rho_decreasing <- function(n_time, rho_start = 0.7, rho_end = 0.3,
                             midpoint = NULL, steepness = 0.05) {
-  if (n_time < 2) cli_abort("{.arg n_time} must be >= 2, got {.val {n_time}}.")
+  .trajectory_validate_n_time(n_time)
   .trajectory_validate_rho_scalar(rho_start, "rho_start")
   .trajectory_validate_rho_scalar(rho_end, "rho_end")
   if (is.null(midpoint)) midpoint <- n_time / 2
@@ -106,7 +115,7 @@ rho_decreasing <- function(n_time, rho_start = 0.7, rho_end = 0.3,
 #' rho_increasing(100)
 rho_increasing <- function(n_time, rho_start = 0.3, rho_end = 0.7,
                             midpoint = NULL, steepness = 0.05) {
-  if (n_time < 2) cli_abort("{.arg n_time} must be >= 2, got {.val {n_time}}.")
+  .trajectory_validate_n_time(n_time)
   .trajectory_validate_rho_scalar(rho_start, "rho_start")
   .trajectory_validate_rho_scalar(rho_end, "rho_end")
   if (is.null(midpoint)) midpoint <- n_time / 2
@@ -131,24 +140,16 @@ rho_increasing <- function(n_time, rho_start = 0.3, rho_end = 0.7,
 #' @examples
 #' rho_random_walk(100, seed = 42)
 rho_random_walk <- function(n_time, z_init = 0.5, sigma_omega = 0.05, seed = NULL) {
-  if (n_time < 2) cli_abort("{.arg n_time} must be >= 2, got {.val {n_time}}.")
-  if (!is.null(seed)) set.seed(seed)
-  if (sigma_omega < 0) {
+  .trajectory_validate_n_time(n_time)
+  .validate_seed(seed)
+  if (!is.numeric(sigma_omega) || length(sigma_omega) != 1L ||
+      !is.finite(sigma_omega) || sigma_omega < 0) {
     cli_abort("{.arg sigma_omega} must be non-negative, got {.val {sigma_omega}}.")
   }
+  if (!is.null(seed)) set.seed(seed)
 
-  z <- numeric(n_time - 1L)
-  z[1] <- z_init + rnorm(1, 0, sigma_omega)
-  if (n_time > 2) {
-    for (time_index in 2:(n_time - 1L)) {
-      z[time_index] <- z[time_index - 1L] + rnorm(1, 0, sigma_omega)
-    }
-  }
-
-  # Clamp extreme z values to avoid rho numerically equal to +/- 1
-  z <- pmax(pmin(z, 5), -5)
-
-  tanh(z)
+  z <- z_init + cumsum(rnorm(n_time - 1L, 0, sigma_omega))
+  tanh(pmax(pmin(z, 5), -5))
 }
 
 
@@ -171,7 +172,7 @@ rho_random_walk <- function(n_time, z_init = 0.5, sigma_omega = 0.05, seed = NUL
 #' rho_step(100, rho_before = 0.7, rho_after = 0.3)
 rho_step <- function(n_time, rho_before = 0.7, rho_after = 0.3,
                       breakpoint = 0.5, transition_width = 0) {
-  if (n_time < 2) cli_abort("{.arg n_time} must be >= 2, got {.val {n_time}}.")
+  .trajectory_validate_n_time(n_time)
   .trajectory_validate_rho_scalar(rho_before, "rho_before")
   .trajectory_validate_rho_scalar(rho_after, "rho_after")
   n_time_eff <- n_time - 1L
@@ -209,7 +210,7 @@ rho_step <- function(n_time, rho_before = 0.7, rho_after = 0.3,
 rho_double_step <- function(n_time, rho_levels = c(0.7, 0.3, 0.7),
                              breakpoints = c(1 / 3, 2 / 3),
                              transition_width = 0) {
-  if (n_time < 2) cli_abort("{.arg n_time} must be >= 2, got {.val {n_time}}.")
+  .trajectory_validate_n_time(n_time)
   .trajectory_validate_rho_levels(rho_levels, "rho_levels")
   if (!is.numeric(breakpoints) || length(breakpoints) != 2L || any(!is.finite(breakpoints))) {
     cli_abort("{.arg breakpoints} must be a length-2 finite numeric vector.")

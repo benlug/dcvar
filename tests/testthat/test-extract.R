@@ -246,3 +246,92 @@ test_that("custom Stan output mismatches fail clearly in extractors", {
   )
   expect_error(latent_states(sem_fit), "Custom Stan files must preserve the expected parameter and generated-quantity names")
 })
+
+test_that("var_params() scopes mixed-margin TV fits to active dimension parameters", {
+  vars <- c(
+    "mu[1]", "mu[2]",
+    "Phi[1,1]", "Phi[1,2]", "Phi[2,1]", "Phi[2,2]",
+    "sigma_eps[1]", "sigma_eps[2]",
+    "sigma_gam[1]", "sigma_gam[2]",
+    "shape_gam[1]", "shape_gam[2]",
+    "sigma_omega", "rho[1]", "rho[2]",
+    "phi_bar[1]", "phi_bar[2]", "phi_bar[3]", "phi_bar[4]",
+    "tau_phi[1]", "tau_phi[2]", "tau_phi[3]", "tau_phi[4]", "rho"
+  )
+  draws_arr <- posterior::as_draws_array(array(
+    seq_len(8L * length(vars)) / 10,
+    dim = c(4L, 2L, length(vars)),
+    dimnames = list(NULL, NULL, vars)
+  ))
+
+  tv_fit <- new_dcvar_tv_fit(
+    fit = draws_arr,
+    stan_data = list(n_time = 3L, D = 2L),
+    vars = c("y1", "y2"),
+    standardized = TRUE,
+    margins = c("normal", "gamma"),
+    skew_direction = c(1L, 1L),
+    tv_phi = FALSE,
+    tv_sigma = FALSE,
+    backend = "rstan",
+    priors = list(),
+    meta = list(chains = 2L, iter_warmup = 4L, iter_sampling = 4L)
+  )
+  vp_tv <- var_params(tv_fit)
+  expect_identical(vp_tv$sigma_eps$variable, "sigma_eps[1]")
+  expect_identical(vp_tv$sigma_gam$variable, "sigma_gam[2]")
+  expect_identical(vp_tv$shape_gam$variable, "shape_gam[2]")
+
+  sem_tv_fit <- new_dcvar_sem_tv_fit(
+    fit = draws_arr,
+    stan_data = list(n_time = 3L),
+    vars = c("y1", "y2"),
+    J = 3L,
+    lambda = rep(0.8, 3L),
+    sigma_e = 0.2,
+    indicators = list(y1 = paste0("y1_", 1:3), y2 = paste0("y2_", 1:3)),
+    margins = c("normal", "gamma"),
+    skew_direction = c(1L, 1L),
+    tv_phi = FALSE,
+    tv_sigma = FALSE,
+    backend = "rstan",
+    priors = list(),
+    meta = list(chains = 2L, iter_warmup = 4L, iter_sampling = 4L)
+  )
+  vp_sem <- var_params(sem_tv_fit)
+  expect_identical(vp_sem$sigma_eps$variable, "sigma_eps[1]")
+  expect_identical(vp_sem$sigma_gam$variable, "sigma_gam[2]")
+  expect_identical(vp_sem$shape_gam$variable, "shape_gam[2]")
+
+  ml_tv_fit <- new_dcvar_multilevel_tv_fit(
+    fit = draws_arr,
+    stan_data = list(n_time = 3L),
+    N = 2L,
+    vars = c("y1", "y2"),
+    centered = TRUE,
+    person_means = matrix(0, 2L, 2L),
+    priors = list(),
+    meta = list(chains = 2L, iter_warmup = 4L, iter_sampling = 4L),
+    margins = c("normal", "gamma"),
+    skew_direction = c(1L, 1L),
+    tv_phi = FALSE,
+    tv_sigma = FALSE,
+    backend = "rstan"
+  )
+  vp_ml <- var_params(ml_tv_fit)
+  expect_identical(vp_ml$sigma_eps$variable, "sigma_eps[1]")
+  expect_identical(vp_ml$sigma_gam$variable, "sigma_gam[2]")
+  expect_identical(vp_ml$shape_gam$variable, "shape_gam[2]")
+})
+
+test_that("rho_trajectory.dcvar_sem_fit validates probs", {
+  sem_fit <- structure(
+    list(
+      fit = posterior::as_draws_array(array(0.3, dim = c(4L, 1L, 1L), dimnames = list(NULL, NULL, "rho"))),
+      stan_data = list(n_time = 4L),
+      backend = "rstan"
+    ),
+    class = c("dcvar_sem_fit", "dcvar_model_fit")
+  )
+  expect_error(rho_trajectory(sem_fit, probs = c(-0.1, 0.5)), "probs")
+})

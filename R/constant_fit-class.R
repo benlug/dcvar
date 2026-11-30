@@ -8,21 +8,14 @@ new_dcvar_constant_fit <- function(fit, stan_data, vars, standardized,
                                    margins = "normal", copula = "gaussian",
                                    skew_direction = NULL,
                                    backend = "rstan", priors, meta) {
-  structure(
-    list(
-      fit = fit,
-      stan_data = stan_data,
-      model = "constant",
-      vars = vars,
-      standardized = standardized,
-      margins = margins,
-      copula = copula,
-      skew_direction = skew_direction,
-      backend = backend,
-      priors = priors,
-      meta = meta
-    ),
-    class = c("dcvar_constant_fit", "dcvar_model_fit")
+  .new_dcvar_model_fit(
+    fit = fit, stan_data = stan_data, model = "constant", vars = vars,
+    class = c("dcvar_constant_fit", "dcvar_model_fit"),
+    backend = backend, priors = priors, meta = meta,
+    standardized = standardized,
+    margins = margins,
+    copula = copula,
+    skew_direction = skew_direction
   )
 }
 
@@ -123,10 +116,7 @@ print.dcvar_constant_summary <- function(x, ...) {
   print(x$var_params$Phi[, c("variable", "mean", "q2.5", "q97.5")], row.names = FALSE)
   .print_margin_params(x$var_params)
 
-  cat("\nDiagnostics:\n")
-  cat(sprintf("  Divergences: %d\n", x$diagnostics$n_divergent))
-  cat(sprintf("  Max Rhat: %.3f\n", x$diagnostics$max_rhat))
-  cat(sprintf("  Min ESS bulk: %.0f\n", x$diagnostics$min_ess_bulk))
+  .print_diagnostics_summary(x$diagnostics)
 
   invisible(x)
 }
@@ -139,12 +129,11 @@ print.dcvar_constant_summary <- function(x, ...) {
 #'   `rho` (Gaussian copula) or `theta` (Clayton copula).
 #' @export
 coef.dcvar_constant_fit <- function(object, ...) {
-  summ <- .fit_summary(object$fit, backend = object$backend)
+  summ <- .fit_means(object$fit, backend = object$backend)
   result <- list(
     mu = .extract_required_coef(summ, "^mu\\[", "mu", "coef.dcvar_constant_fit()"),
     Phi = .extract_required_coef(summ, "^Phi\\[", "Phi", "coef.dcvar_constant_fit()")
   )
-  # Margin-specific scale params before rho
   margins <- object$margins %||% "normal"
   result <- c(result, .extract_margin_coefs(summ, margins))
   if (identical(object$copula %||% "gaussian", "clayton")) {
@@ -163,7 +152,7 @@ coef.dcvar_constant_fit <- function(object, ...) {
 #' @return A ggplot object.
 #' @export
 plot.dcvar_constant_fit <- function(x, type = c("rho", "phi", "diagnostics", "ppc", "pit"), ...) {
-  type <- match.arg(type)
+  type <- arg_match(type)
   if (identical(type, "rho") && identical(x$copula %||% "gaussian", "clayton")) {
     cli_abort("Clayton fits do not have a Gaussian copula rho. Use {.fun dependence_summary} for Kendall's tau.")
   }

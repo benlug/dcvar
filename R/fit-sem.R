@@ -127,13 +127,14 @@ dcvar_sem <- function(data, indicators, J = NULL, lambda = NULL, sigma_e = NULL,
                       ...) {
   backend <- .resolve_backend(backend)
   .validate_sampling_args(chains, iter_warmup, iter_sampling,
-                          adapt_delta, max_treedepth)
+                          adapt_delta, max_treedepth,
+                          seed = seed, refresh = refresh)
   margins <- .normalize_margins_spec(margins)
-  .validate_sem_margins(margins, skew_direction)
-  method <- match.arg(method)
+  .validate_margins(margins, skew_direction)
+  method <- arg_match(method)
   phi_mask <- .resolve_phi_tv_mask(tv_phi)
   any_phi <- sum(phi_mask) > 0L
-  .prep_validate_scalar_logical(tv_sigma, "tv_sigma")
+  .validate_scalar_logical(tv_sigma, "tv_sigma")
   is_tv <- any_phi || tv_sigma
 
   if (is_tv && identical(method, "naive")) {
@@ -142,22 +143,15 @@ dcvar_sem <- function(data, indicators, J = NULL, lambda = NULL, sigma_e = NULL,
       "i" = "Use {.code method = \"indicator\"} with fixed measurement parameters, or fit {.fun dcvar} to score data."
     ))
   }
-  if (!any_phi && !isTRUE(all.equal(prior_tau_phi_rate, 0.025))) {
-    cli_warn("{.arg prior_tau_phi_rate} is ignored when no VAR coefficient is time-varying.")
-  }
-  if (!tv_sigma && !isTRUE(all.equal(prior_tau_sigma_rate, 0.05))) {
-    cli_warn("{.arg prior_tau_sigma_rate} is ignored when {.code tv_sigma = FALSE}.")
-  }
+  .warn_ignored_tv_priors(any_phi, tv_sigma, prior_tau_phi_rate, prior_tau_sigma_rate)
   if (!is_tv && !isTRUE(all.equal(prior_sigma_omega_rate, 0.1))) {
     cli_warn("{.arg prior_sigma_omega_rate} is ignored when SEM time-varying components are disabled.")
   }
 
-  if (identical(method, "indicator") &&
-      (!is.numeric(J) || length(J) != 1 || J < 1 || J != as.integer(J))) {
-    cli_abort("{.arg J} must be a positive integer, got {.val {J}}.")
+  if (identical(method, "indicator")) {
+    J <- .validate_integer_scalar(J, "J", min_val = 1L)
   }
 
-  # Prepare SEM data
   stan_data <- prepare_sem_data(
     data, indicators, J, lambda, sigma_e,
     margins = margins,
@@ -184,7 +178,6 @@ dcvar_sem <- function(data, indicators, J = NULL, lambda = NULL, sigma_e = NULL,
   margins_text <- paste(margins, collapse = ", ")
   cli_inform("Fitting {method_label} copula VAR model [{margins_text}] (n_time = {n_time_obs}, J = {J_fit})...")
 
-  # Compile model
   model_type <- if (is_tv) {
     "sem_tv"
   } else if (identical(method, "naive")) {
@@ -192,26 +185,19 @@ dcvar_sem <- function(data, indicators, J = NULL, lambda = NULL, sigma_e = NULL,
   } else {
     "sem"
   }
-  model <- .compile_model(model_type, margins = margins, stan_file = stan_file, backend = backend)
+  target_stan_file <- stan_file %||% dcvar_stan_path(model_type, margins = margins)
 
-  # Default init
-  if (is.null(init)) {
-    if (is_tv) {
-      init <- function() .init_sem_tv_params(n_time_obs, margins,
-                                             tv_phi = phi_mask,
-                                             tv_sigma = tv_sigma)
-    } else if (identical(method, "naive")) {
-      y_scores <- stan_data$y
-      init <- function() .init_sem_naive_params(y_scores, margins)
-    } else {
-      init <- function() .init_sem_params(n_time_obs, margins)
-    }
+  default_init <- if (is_tv) {
+    \() .init_sem_tv_params(n_time_obs, margins, tv_phi = phi_mask, tv_sigma = tv_sigma)
+  } else if (identical(method, "naive")) {
+    y_scores <- stan_data$y
+    \() .init_sem_naive_params(y_scores, margins)
+  } else {
+    \() .init_sem_params(n_time_obs, margins)
   }
 
-  cores <- .normalize_cores(cores, chains)
-
-  fit <- .sample_model(
-    compiled_model = model,
+  sampled <- .execute_stan_fit(
+    stan_file = target_stan_file,
     stan_data = stan_data,
     backend = backend,
     chains = chains,
@@ -222,6 +208,7 @@ dcvar_sem <- function(data, indicators, J = NULL, lambda = NULL, sigma_e = NULL,
     seed = seed,
     cores = cores,
     init = init,
+    default_init_fn = default_init,
     refresh = refresh,
     ...
   )
@@ -237,17 +224,9 @@ dcvar_sem <- function(data, indicators, J = NULL, lambda = NULL, sigma_e = NULL,
     if (any_phi) list(tau_phi_rate = prior_tau_phi_rate),
     if (tv_sigma) list(tau_sigma_rate = prior_tau_sigma_rate)
   )
-  meta <- list(
-    chains = chains,
-    iter_warmup = iter_warmup,
-    iter_sampling = iter_sampling,
-    adapt_delta = adapt_delta,
-    max_treedepth = max_treedepth,
-    seed = seed
-  )
 
   common_args <- list(
-    fit = fit,
+    fit = sampled$fit,
     stan_data = stan_data,
     vars = vars,
     J = J_fit,
@@ -259,7 +238,7 @@ dcvar_sem <- function(data, indicators, J = NULL, lambda = NULL, sigma_e = NULL,
     skew_direction = attr(stan_data, "skew_direction"),
     backend = backend,
     priors = priors,
-    meta = meta
+    meta = sampled$meta
   )
   out <- if (is_tv) {
     do.call(new_dcvar_sem_tv_fit, c(common_args, list(

@@ -82,17 +82,7 @@ summary.dcvar_fit <- function(object, probs = c(0.025, 0.5, 0.975), ...) {
     n_time = object$stan_data$n_time,
     D = object$stan_data$D,
     rho_trajectory = rho_df,
-    rho_summary = data.frame(
-      statistic = c("start", "end", "delta", "min", "max", "mean"),
-      value = c(
-        rho_df$mean[1],
-        rho_df$mean[nrow(rho_df)],
-        rho_df$mean[nrow(rho_df)] - rho_df$mean[1],
-        min(rho_df$mean),
-        max(rho_df$mean),
-        mean(rho_df$mean)
-      )
-    ),
+    rho_summary = .rho_trajectory_stats(rho_df),
     var_params = vp,
     diagnostics = diag
   )
@@ -127,10 +117,7 @@ print.dcvar_summary <- function(x, ...) {
     print(x$var_params$sigma_omega[, c("variable", "mean", "q2.5", "q97.5")], row.names = FALSE)
   }
 
-  cat("\nDiagnostics:\n")
-  cat(sprintf("  Divergences: %d\n", x$diagnostics$n_divergent))
-  cat(sprintf("  Max Rhat: %.3f\n", x$diagnostics$max_rhat))
-  cat(sprintf("  Min ESS bulk: %.0f\n", x$diagnostics$min_ess_bulk))
+  .print_diagnostics_summary(x$diagnostics)
 
   invisible(x)
 }
@@ -142,12 +129,11 @@ print.dcvar_summary <- function(x, ...) {
 #'   `sigma_omega`.
 #' @export
 coef.dcvar_fit <- function(object, ...) {
-  summ <- .fit_summary(object$fit, backend = object$backend)
+  summ <- .fit_means(object$fit, backend = object$backend)
   result <- list(
     mu = .extract_required_coef(summ, "^mu\\[", "mu", "coef.dcvar_fit()"),
     Phi = .extract_required_coef(summ, "^Phi\\[", "Phi", "coef.dcvar_fit()")
   )
-  # Margin-specific scale params before sigma_omega
   margins <- object$margins %||% "normal"
   result <- c(result, .extract_margin_coefs(summ, margins))
   result$sigma_omega <- .extract_required_coef(summ, "^sigma_omega$", "sigma_omega", "coef.dcvar_fit()")
@@ -162,7 +148,7 @@ coef.dcvar_fit <- function(object, ...) {
 #' @return A ggplot object.
 #' @export
 plot.dcvar_fit <- function(x, type = c("rho", "phi", "diagnostics", "ppc", "pit"), ...) {
-  type <- match.arg(type)
+  type <- arg_match(type)
   switch(type,
     rho = plot_rho(x, ...),
     phi = plot_phi(x, ...),

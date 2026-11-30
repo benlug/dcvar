@@ -105,21 +105,12 @@ dcvar_multilevel <- function(data, vars,
   .validate_margins(margins, skew_direction)
   phi_mask <- .resolve_phi_tv_mask(tv_phi)
   any_phi <- sum(phi_mask) > 0L
-  .prep_validate_scalar_logical(tv_sigma, "tv_sigma")
+  .validate_scalar_logical(tv_sigma, "tv_sigma")
   is_tv <- any_phi || tv_sigma
-
-  if (!any_phi && !isTRUE(all.equal(prior_tau_phi_rate, 0.025))) {
-    cli_warn("{.arg prior_tau_phi_rate} is ignored when no VAR coefficient is time-varying.")
-  }
-  if (!tv_sigma && !isTRUE(all.equal(prior_tau_sigma_rate, 0.05))) {
-    cli_warn("{.arg prior_tau_sigma_rate} is ignored when {.code tv_sigma = FALSE}.")
-  }
+  .warn_ignored_tv_priors(any_phi, tv_sigma, prior_tau_phi_rate, prior_tau_sigma_rate)
 
   bundled_stan <- dcvar_stan_path(if (is_tv) "multilevel_tv" else "multilevel", margins = margins)
-  uses_bundled_stan <- is.null(stan_file) || identical(
-    normalizePath(stan_file, winslash = "/", mustWork = TRUE),
-    normalizePath(bundled_stan, winslash = "/", mustWork = TRUE)
-  )
+  uses_bundled_stan <- is.null(stan_file) || .same_stan_file(stan_file, bundled_stan)
 
   if (!isTRUE(center) && uses_bundled_stan) {
     cli_abort(c(
@@ -131,9 +122,9 @@ dcvar_multilevel <- function(data, vars,
 
   backend <- .resolve_backend(backend)
   .validate_sampling_args(chains, iter_warmup, iter_sampling,
-                          adapt_delta, max_treedepth)
+                          adapt_delta, max_treedepth,
+                          seed = seed, refresh = refresh)
 
-  # Prepare panel data
   stan_data <- prepare_multilevel_data(
     data = data,
     vars = vars,
@@ -156,29 +147,20 @@ dcvar_multilevel <- function(data, vars,
   N <- stan_data$N
   n_time_obs <- stan_data$n_time
 
-  margins_label <- if (all(margins == "normal")) "" else paste0(" [", paste(margins, collapse = ", "), "]")
+  margins_label <- .format_margins_bracket(margins)
   model_label <- if (is_tv) "TV multilevel" else "multilevel"
   cli_inform("Fitting {model_label} copula VAR model{margins_label} (N = {N}, n_time = {n_time_obs})...")
 
-  # Compile model
-  model <- .compile_model(if (is_tv) "multilevel_tv" else "multilevel",
-                          margins = margins, stan_file = stan_file, backend = backend)
-
-  # Default init
-  if (is.null(init)) {
-    init <- if (is_tv) {
-      function() .init_multilevel_tv_params(2, N, n_time_obs, margins = margins,
-                                            tv_phi = phi_mask,
-                                            tv_sigma = tv_sigma)
-    } else {
-      function() .init_multilevel_params(2, N, margins = margins)
-    }
+  target_stan_file <- stan_file %||% bundled_stan
+  default_init <- if (is_tv) {
+    \() .init_multilevel_tv_params(2L, N, n_time_obs, margins = margins,
+                                   tv_phi = phi_mask, tv_sigma = tv_sigma)
+  } else {
+    \() .init_multilevel_params(2L, N, margins = margins)
   }
 
-  cores <- .normalize_cores(cores, chains)
-
-  fit <- .sample_model(
-    compiled_model = model,
+  sampled <- .execute_stan_fit(
+    stan_file = target_stan_file,
     stan_data = stan_data,
     backend = backend,
     chains = chains,
@@ -189,6 +171,7 @@ dcvar_multilevel <- function(data, vars,
     seed = seed,
     cores = cores,
     init = init,
+    default_init_fn = default_init,
     refresh = refresh,
     ...
   )
@@ -203,17 +186,9 @@ dcvar_multilevel <- function(data, vars,
     if (any_phi) list(tau_phi_rate = prior_tau_phi_rate),
     if (tv_sigma) list(tau_sigma_rate = prior_tau_sigma_rate)
   )
-  meta <- list(
-    chains = chains,
-    iter_warmup = iter_warmup,
-    iter_sampling = iter_sampling,
-    adapt_delta = adapt_delta,
-    max_treedepth = max_treedepth,
-    seed = seed
-  )
 
   common_args <- list(
-    fit = fit,
+    fit = sampled$fit,
     stan_data = stan_data,
     N = N,
     vars = vars,
@@ -223,7 +198,7 @@ dcvar_multilevel <- function(data, vars,
     skew_direction = attr(stan_data, "skew_direction"),
     backend = backend,
     priors = priors,
-    meta = meta
+    meta = sampled$meta
   )
   out <- if (is_tv) {
     do.call(new_dcvar_multilevel_tv_fit, c(common_args, list(

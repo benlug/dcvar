@@ -44,12 +44,10 @@ causal_effects.dcvar_causal_sem_fit <- function(object, summary = TRUE,
                                                covariate_values = NULL,
                                                scale = c("response", "model"),
                                                ...) {
-  scale <- match.arg(scale)
+  scale <- arg_match(scale)
   .validate_interval_level(level, "level")
-  if (!is.logical(summary) || length(summary) != 1L || is.na(summary)) {
-    cli_abort("{.arg summary} must be TRUE or FALSE.")
-  }
-  weights <- .causal_sem_effect_weights(target_weights %||% object$meta$target_weights)
+  .validate_scalar_logical(summary, "summary")
+  weights <- .causal_sem_validate_weights(target_weights %||% object$meta$target_weights)
   d <- .causal_sem_effect_draws(object, weights, covariate_values, scale)
   out <- if (summary) .causal_sem_summarise(d, level, "effect") else d
   attr(out, "target_weights") <- weights
@@ -60,12 +58,6 @@ causal_effects.dcvar_causal_sem_fit <- function(object, summary = TRUE,
   } else if (scale == "response") "input units" else "internal units"
   if (!is.null(covariate_values)) attr(out, "covariate_values") <- covariate_values
   out
-}
-
-#' Check target weights
-#' @noRd
-.causal_sem_effect_weights <- function(weights) {
-  .causal_sem_validate_weights(weights)
 }
 
 #' Compute effects without breaking the chain structure

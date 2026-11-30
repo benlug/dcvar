@@ -7,6 +7,7 @@
 \alias{print.dcvar_multilevel_tv_fit}
 \alias{summary.dcvar_multilevel_tv_fit}
 \alias{coef.dcvar_multilevel_fit}
+\alias{coef.dcvar_multilevel_tv_fit}
 \alias{plot.dcvar_multilevel_fit}
 \title{S3 methods for dcvar_multilevel_fit objects}
 \usage{
@@ -19,6 +20,8 @@
 \method{summary}{dcvar_multilevel_tv_fit}(object, probs = c(0.025, 0.5, 0.975), ...)
 
 \method{coef}{dcvar_multilevel_fit}(object, ...)
+
+\method{coef}{dcvar_multilevel_tv_fit}(object, ...)
 
 \method{plot}{dcvar_multilevel_fit}(x, type = c("random_effects", "diagnostics"), ...)
 }
@@ -76,6 +79,9 @@ summary.
 
 \item \code{coef(dcvar_multilevel_fit)}: Extract posterior means of
 population-level coefficients.
+
+\item \code{coef(dcvar_multilevel_tv_fit)}: Extract posterior means of TV
+multilevel population parameters and random-walk innovation SDs.
 
 \item \code{plot(dcvar_multilevel_fit)}: Dispatch to a plot type.
 

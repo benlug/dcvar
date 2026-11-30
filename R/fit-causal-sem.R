@@ -64,17 +64,10 @@ dcvar_causal_sem <- function(data, model, treatment, control = 0, treated = 1,
                              seed = NULL, cores = NULL, refresh = 100,
                              init = NULL,
                              backend = getOption("dcvar.backend", "auto"), ...) {
+  backend <- .resolve_backend(backend)
   .validate_sampling_args(chains, iter_warmup, iter_sampling,
-                          adapt_delta, max_treedepth)
-  if (!is.null(seed) && (!is.numeric(seed) || length(seed) != 1L ||
-      !is.finite(seed) || seed < 0 || seed > .Machine$integer.max ||
-      seed != floor(seed))) {
-    cli_abort("{.arg seed} must be an integer from 0 to 2147483647.")
-  }
-  if (!is.numeric(refresh) || length(refresh) != 1L || !is.finite(refresh) ||
-      refresh < 0 || refresh != floor(refresh)) {
-    cli_abort("{.arg refresh} must be a nonnegative integer.")
-  }
+                          adapt_delta, max_treedepth,
+                          seed = seed, refresh = refresh)
   prepared <- prepare_causal_sem_data(
     data = data, model = model, treatment = treatment, control = control,
     treated = treated, outcome = outcome, covariate = covariate,
@@ -83,26 +76,40 @@ dcvar_causal_sem <- function(data, model, treatment, control = 0, treated = 1,
     target_weights = target_weights, standardize = standardize,
     priors = priors, prior_only = prior_only
   )
-  backend <- .resolve_backend(backend)
-  cores <- .normalize_cores(cores, chains)
+  cores_resolved <- .normalize_cores(cores, chains)
   stan_file <- .causal_sem_stan_path(prepared$meta$model)
-  compiled <- .compile_model_backend(stan_file, backend, quiet = refresh == 0)
-  if (is.null(init)) init <- .causal_sem_init(prepared$stan_data, prepared$meta$model)
-  raw_fit <- .sample_model(
-    compiled, prepared$stan_data, backend, chains, iter_warmup, iter_sampling,
-    adapt_delta, max_treedepth, seed, cores, init, refresh, ...
+  sampled <- .execute_stan_fit(
+    stan_file = stan_file,
+    stan_data = prepared$stan_data,
+    backend = backend,
+    chains = chains,
+    iter_warmup = iter_warmup,
+    iter_sampling = iter_sampling,
+    adapt_delta = adapt_delta,
+    max_treedepth = max_treedepth,
+    seed = seed,
+    cores = cores_resolved,
+    init = init,
+    default_init_fn = .causal_sem_init(prepared$stan_data, prepared$meta$model),
+    refresh = refresh,
+    ...
   )
-  out <- structure(list(
-    fit = raw_fit, model = prepared$meta$model, backend = backend,
-    stan_data = prepared$stan_data, priors = prepared$meta$priors,
+  out <- new_dcvar_causal_sem_fit(
+    fit = sampled$fit,
+    model = prepared$meta$model,
+    backend = backend,
+    stan_data = prepared$stan_data,
+    priors = prepared$meta$priors,
     meta = prepared$meta,
-    sampling = list(chains = chains, iter_warmup = iter_warmup,
-                    iter_sampling = iter_sampling, adapt_delta = adapt_delta,
-                    max_treedepth = max_treedepth, seed = seed, cores = cores,
-                    factor_parameterization = if (prior_only || prepared$meta$model == "latent_outcome") {
-                      "noncentered"
-                    } else "conditional_noncentered")
-  ), class = "dcvar_causal_sem_fit")
+    sampling = c(sampled$meta, list(
+      cores = cores_resolved,
+      factor_parameterization = if (prior_only || prepared$meta$model == "latent_outcome") {
+        "noncentered"
+      } else {
+        "conditional_noncentered"
+      }
+    ))
+  )
   diagnostics <- dcvar_diagnostics(out)
   if (isTRUE(diagnostics$n_divergent > 0) ||
       isTRUE(diagnostics$n_max_treedepth > 0) ||
@@ -120,48 +127,8 @@ dcvar_causal_sem <- function(data, model, treatment, control = 0, treated = 1,
 
 #' Locate a causal SEM Stan model
 #' @noRd
-.causal_sem_stan_path <- function(model) {
-  model <- .causal_sem_validate_model(model)
+.causal_sem_stan_path <- function(model, call = caller_env()) {
+  model <- .causal_sem_validate_model(model, call = call)
   system.file("stan", paste0("causal_sem_", model, ".stan"),
               package = "dcvar", mustWork = TRUE)
-}
-
-#' Set stable starts for the measurement model
-#' @noRd
-.causal_sem_init <- function(stan_data, model) {
-  function() {
-    out <- list(lambda_free = rep(1, 2), item_sd_treated = rep(1, 3),
-                latent_raw = stats::rnorm(stan_data$N, 0, 0.1), sigma_y = rep(1, 2))
-    for (j in seq_len(3L)) {
-      out[[paste0("threshold_", j)]] <-
-        stats::qnorm(seq_len(stan_data$K[j] - 1L) / stan_data$K[j])
-    }
-    if (model %in% c("latent_covariate", "latent_outcome")) {
-      out$sigma_v <- rep(1, 2)
-      out$beta <- rep(0, 2)
-      if (model == "latent_covariate") {
-        out$alpha <- rep(0, 2)
-        out$mu_v_treated <- 0
-      } else {
-        out$alpha_treated <- 0
-        out$mu_v <- rep(0, 2)
-      }
-    } else {
-      out$sigma_q <- matrix(1, 2, 2)
-      out$L_q <- array(0, c(2, 2, 2))
-      for (g in seq_len(2L)) out$L_q[g, , ] <- diag(2)
-      out$B <- out$D <- matrix(0, 2, 2)
-      out$alpha_y <- out$d <- rep(0, 2)
-      out$sigma_m <- rep(1, 2)
-      if (model == "latent_mediator") {
-        out$mu_q <- matrix(0, 2, 2)
-        out$alpha_m_treated <- 0
-      } else {
-        out$mu_q1_treated <- 0
-        out$mu_q2 <- rep(0, 2)
-        out$alpha_m <- rep(0, 2)
-      }
-    }
-    out
-  }
 }

@@ -36,13 +36,27 @@ NULL
     context = ".loo_dcvar()",
     output_type = "generated quantity"
   )
-  r_eff <- loo::relative_eff(exp(log_lik))
+  dots <- list(...)
+  if ("r_eff" %in% names(dots)) {
+    return(loo::loo(log_lik, ...))
+  }
+  # Shift each observation column by its maximum before exp() to prevent
+  # underflow; positive column scaling leaves chain autocorrelation invariant.
+  ll_max <- apply(log_lik, 3L, function(col) {
+    fin <- col[is.finite(col)]
+    if (length(fin) > 0L) max(fin) else 0
+  })
+  ll_shifted <- sweep(log_lik, 3L, ll_max, "-")
+  cores <- dots$cores %||% getOption("mc.cores", 1L)
+  r_eff <- loo::relative_eff(exp(ll_shifted), cores = cores)
   loo::loo(log_lik, r_eff = r_eff, ...)
 }
 
 .abort_unsupported_loo <- function(x, reason) {
   model_label <- switch(class(x)[[1]],
     dcvar_sem_fit = "SEM",
+    dcvar_sem_tv_fit = "TV SEM",
+    dcvar_causal_sem_fit = "causal SEM",
     x$model %||% class(x)[[1]]
   )
 
@@ -96,6 +110,19 @@ loo.dcvar_sem_fit <- function(x, ...) {
     paste(
       "The stored {.code log_lik} conditions on latent innovations rather than using",
       "an observation-level predictive density integrated over the latent states."
+    )
+  )
+}
+
+#' @rdname loo.dcvar
+#' @method loo dcvar_causal_sem_fit
+#' @export
+loo.dcvar_causal_sem_fit <- function(x, ...) {
+  .abort_unsupported_loo(
+    x,
+    paste(
+      "Causal SEM fits estimate person-level latent factors jointly with ordinal indicators",
+      "and do not store a marginalized person-level {.code log_lik} for PSIS-LOO."
     )
   )
 }
@@ -196,7 +223,11 @@ dcvar_compare <- function(...) {
     ))
   }
 
-  has_tv <- vapply(fits, inherits, logical(1), what = "dcvar_tv_fit")
+  has_tv <- vapply(
+    fits,
+    function(f) inherits(f, "dcvar_tv_fit") || inherits(f, "dcvar_multilevel_tv_fit"),
+    logical(1)
+  )
   if (any(has_tv) && any(!has_tv)) {
     cli_warn(c(
       "Time-varying DC-VAR fits condition their {.code log_lik} on additional smoothed latent paths (Phi(t) and/or sigma(t)).",

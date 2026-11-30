@@ -2,6 +2,19 @@
 # Parameter Recovery Metrics
 # ============================================================================
 
+#' Safe correlation that returns NA for constant or too-short vectors
+#' @noRd
+.safe_cor <- function(x, y) {
+  if (length(x) < 2L || length(y) < 2L) {
+    return(NA_real_)
+  }
+  if (sd(x) < 1e-10 || sd(y) < 1e-10) {
+    return(NA_real_)
+  }
+
+  cor(x, y)
+}
+
 #' Compute rho trajectory recovery metrics
 #'
 #' Evaluates how well the estimated rho trajectory recovers the true values.
@@ -100,10 +113,11 @@ compute_param_metrics <- function(true_value, est_mean, est_lower, est_upper) {
 #' @export
 aggregate_metrics <- function(metrics_list) {
   n_reps <- length(metrics_list)
-  if (n_reps == 0) {
+  if (n_reps == 0L) {
     cli_abort("{.arg metrics_list} must contain at least one replication.")
   }
-  if (!is.list(metrics_list) || !all(vapply(metrics_list, function(x) is.list(x) && !is.null(x$rho), logical(1)))) {
+  if (!is.list(metrics_list) ||
+      !all(vapply(metrics_list, \(x) is.list(x) && !is.null(x$rho), logical(1)))) {
     cli_abort("Each element of {.arg metrics_list} must be a list with a {.val rho} element.")
   }
 
@@ -112,24 +126,22 @@ aggregate_metrics <- function(metrics_list) {
     "correlation", "bias_start", "bias_end",
     "coverage_start", "coverage_end"
   )
-  metric_names <- names(metrics_list[[1]]$rho)
+  metric_names <- names(metrics_list[[1L]]$rho)
   if (is.null(metric_names) || any(metric_names == "")) {
     cli_abort("The {.val rho} element must be a named list of scalar metrics.")
   }
   if (!identical(metric_names, expected_metric_names)) {
     cli_abort("The {.val rho} element must contain the full set of compute_rho_metrics() outputs in the documented order.")
   }
-  if (!all(vapply(metrics_list, function(x) identical(names(x$rho), expected_metric_names), logical(1)))) {
+  if (!all(vapply(metrics_list, \(x) identical(names(x$rho), expected_metric_names), logical(1)))) {
     cli_abort("All {.val rho} elements must contain the same metric names in the same order.")
   }
 
   rho_rows <- vapply(metrics_list, function(m) {
     vals <- m$rho[expected_metric_names]
-    # NA is a documented value for relative_bias (null conditions) and for
-    # correlation (degenerate series); the summaries below use na.rm = TRUE.
     ok <- vapply(
       vals,
-      function(x) is.numeric(x) && length(x) == 1L && !is.nan(x) && !is.infinite(x),
+      \(x) is.numeric(x) && length(x) == 1L && !is.nan(x) && !is.infinite(x),
       logical(1)
     )
     if (!all(ok)) {
@@ -148,7 +160,7 @@ aggregate_metrics <- function(metrics_list) {
       q97.5 = unname(quantile(x, 0.975, na.rm = TRUE)))
   }
 
-  rho_summ <- as.data.frame(t(sapply(rho_df, summarise_col)))
+  rho_summ <- as.data.frame(t(vapply(rho_df, summarise_col, numeric(4))))
   rho_summ$metric <- rownames(rho_summ)
   rownames(rho_summ) <- NULL
   rho_summ <- rho_summ[, c("metric", "mean", "sd", "q2.5", "q97.5")]
@@ -158,17 +170,6 @@ aggregate_metrics <- function(metrics_list) {
 
 
 #' Internal: compute relative bias (%)
-#'
-#' Normalized form: mean error relative to the mean true value. Averaging
-#' pointwise ratios instead would explode (or flip sign) whenever a single
-#' true value is at or near zero -- e.g. a null-dependence rho trajectory --
-#' silently dominating any aggregated summaries.
-#'
-#' When all true values share a sign, the denominator is `mean(true)`, which
-#' preserves the conventional sign of relative bias for negative parameters
-#' (attenuation toward zero is negative). For mixed-sign trajectories the
-#' pointwise convention is ill-defined, so the mean error is normalized by the
-#' mean absolute true value instead.
 #' @noRd
 .relative_bias <- function(estimated, true, epsilon = 1e-10) {
   denom <- mean(abs(true))
@@ -185,24 +186,10 @@ aggregate_metrics <- function(metrics_list) {
   mean(estimated - true) / denom * 100
 }
 
-#' Internal: validate a numeric vector for metric calculations
-#' @noRd
-.validate_numeric_vector <- function(x, arg_name) {
-  if (!is.numeric(x)) {
-    cli_abort("{.arg {arg_name}} must be a numeric vector.")
-  }
-  if (length(x) == 0) {
-    cli_abort("{.arg {arg_name}} must not be empty.")
-  }
-  if (any(!is.finite(x))) {
-    cli_abort("{.arg {arg_name}} must contain only finite values.")
-  }
-}
-
 #' Internal: validate a single finite numeric value for metric calculations
 #' @noRd
-.validate_scalar_numeric <- function(x, arg_name) {
-  if (!is.numeric(x) || length(x) != 1L || !is.finite(x)) {
-    cli_abort("{.arg {arg_name}} must be a single finite numeric value.")
+.validate_scalar_numeric <- function(x, arg_name, call = caller_env()) {
+  if (!is.numeric(x) || is.logical(x) || length(x) != 1L || !is.finite(x)) {
+    cli_abort("{.arg {arg_name}} must be a single finite numeric value.", call = call)
   }
 }

@@ -157,28 +157,18 @@ dcvar <- function(data, vars, time_var = "time",
                   ...) {
   backend <- .resolve_backend(backend)
   .validate_sampling_args(chains, iter_warmup, iter_sampling,
-                          adapt_delta, max_treedepth)
+                          adapt_delta, max_treedepth,
+                          seed = seed, refresh = refresh)
   margins <- .normalize_margins_spec(margins)
   .validate_margins(margins, skew_direction)
   phi_mask <- .resolve_phi_tv_mask(tv_phi)
   any_phi <- sum(phi_mask) > 0L
-  .prep_validate_scalar_logical(tv_sigma, "tv_sigma")
+  .validate_scalar_logical(tv_sigma, "tv_sigma")
 
   is_tv <- any_phi || tv_sigma
   model_type <- if (is_tv) "dcvar_tv" else "dcvar"
-  margins_vec <- rep(margins, length.out = 2L)
+  .warn_ignored_tv_priors(any_phi, tv_sigma, prior_tau_phi_rate, prior_tau_sigma_rate)
 
-  if (!any_phi && !isTRUE(all.equal(prior_tau_phi_rate, 0.025))) {
-    cli_warn("{.arg prior_tau_phi_rate} is ignored when no VAR coefficient is time-varying.")
-  }
-  if (!tv_sigma && !isTRUE(all.equal(prior_tau_sigma_rate, 0.05))) {
-    cli_warn("{.arg prior_tau_sigma_rate} is ignored when {.code tv_sigma = FALSE}.")
-  }
-  if (tv_sigma) {
-    .prep_validate_positive_scalar(tv_sigma_k, "tv_sigma_k")
-  }
-
-  # Prepare data
   stan_data <- prepare_dcvar_data(
     data, vars, time_var, standardize, margins, skew_direction,
     prior_mu_sd, prior_phi_sd, prior_sigma_eps_rate,
@@ -190,11 +180,7 @@ dcvar <- function(data, vars, time_var = "time",
     allow_gaps = allow_gaps
   )
 
-  margins_label <- if (all(margins == "normal")) {
-    ""
-  } else {
-    paste0(" [", paste(margins, collapse = ", "), "]")
-  }
+  margins_label <- .format_margins_bracket(margins)
   if (is_tv) {
     phi_label <- if (any_phi) {
       if (all(phi_mask == 1L)) "Phi(t)" else paste0("Phi(t):", paste(names(phi_mask)[phi_mask == 1L], collapse = "/"))
@@ -206,48 +192,27 @@ dcvar <- function(data, vars, time_var = "time",
   }
 
   uses_engine <- is_tv && .uses_dynamic_stan_file(stan_file, margins = margins)
-  compile_stan_file <- if (uses_engine) {
+  target_stan_file <- if (uses_engine) {
     dcvar_stan_path("dcvar_dynamic", margins = margins)
   } else {
-    stan_file
+    stan_file %||% dcvar_stan_path(model_type, margins = margins)
   }
-
-  # Compile model
-  model <- .compile_model(model_type, margins = margins, stan_file = compile_stan_file,
-                          backend = backend)
-
-  # The time-varying path is served by the unified dynamic engine
-  # (dcvar_dynamic.stan), whose data block is a superset of the TV output of
-  # prepare_dcvar_data(). Augment the prepared data with the engine's covariate
-  # predictor / drift / fast-path fields just before sampling when the bundled
-  # engine is selected. A user-supplied legacy TV Stan file keeps the legacy
-  # TV block.
   if (uses_engine) {
     stan_data <- .as_dynamic_stan_data(stan_data)
   }
 
-  # Default init
-  if (is.null(init)) {
-    D <- stan_data$D
-    n_time_obs <- stan_data$n_time
-    init <- if (is_tv) {
-      # The TV path runs on the unified dynamic engine, so use its init (P = 0
-      # omits beta, zero_init_eta = FALSE matches the TV omega_raw length). This
-      # is also valid for a custom legacy dcvar_tv_mixed.stan file, whose
-      # parameter block is the same minus the (omitted) covariate effects.
-      function() .init_dcvar_dynamic_params(D, n_time_obs, margins,
-                                            tv_phi = phi_mask, tv_sigma = tv_sigma,
-                                            P = 0L, zero_init_eta = FALSE)
-    } else {
-      function() .init_dcvar_params(D, n_time_obs, margins)
-    }
+  D <- stan_data$D
+  n_time_obs <- stan_data$n_time
+  default_init <- if (is_tv) {
+    \() .init_dcvar_dynamic_params(D, n_time_obs, margins,
+                                   tv_phi = phi_mask, tv_sigma = tv_sigma,
+                                   P = 0L, zero_init_eta = FALSE)
+  } else {
+    \() .init_dcvar_params(D, n_time_obs, margins)
   }
 
-  cores <- .normalize_cores(cores, chains)
-
-  # Fit
-  fit <- .sample_model(
-    compiled_model = model,
+  sampled <- .execute_stan_fit(
+    stan_file = target_stan_file,
     stan_data = stan_data,
     backend = backend,
     chains = chains,
@@ -258,6 +223,7 @@ dcvar <- function(data, vars, time_var = "time",
     seed = seed,
     cores = cores,
     init = init,
+    default_init_fn = default_init,
     refresh = refresh,
     ...
   )
@@ -270,24 +236,13 @@ dcvar <- function(data, vars, time_var = "time",
       sigma_omega_rate = prior_sigma_omega_rate,
       rho_init_sd = prior_rho_init_sd
     ),
-    # tau priors only act on enabled components; recording them otherwise
-    # would suggest they were used.
     if (any_phi) list(tau_phi_rate = prior_tau_phi_rate),
     if (tv_sigma) list(tau_sigma_rate = prior_tau_sigma_rate)
   )
-  meta <- list(
-    chains = chains,
-    iter_warmup = iter_warmup,
-    iter_sampling = iter_sampling,
-    adapt_delta = adapt_delta,
-    max_treedepth = max_treedepth,
-    seed = seed
-  )
 
-  # Wrap in S3 class
   out <- if (is_tv) {
     new_dcvar_tv_fit(
-      fit = fit,
+      fit = sampled$fit,
       stan_data = stan_data,
       vars = vars,
       standardized = standardize,
@@ -298,11 +253,11 @@ dcvar <- function(data, vars, time_var = "time",
       tv_sigma = tv_sigma,
       backend = backend,
       priors = priors,
-      meta = meta
+      meta = sampled$meta
     )
   } else {
     new_dcvar_fit(
-      fit = fit,
+      fit = sampled$fit,
       stan_data = stan_data,
       vars = vars,
       standardized = standardize,
@@ -310,7 +265,7 @@ dcvar <- function(data, vars, time_var = "time",
       skew_direction = skew_direction,
       backend = backend,
       priors = priors,
-      meta = meta
+      meta = sampled$meta
     )
   }
 

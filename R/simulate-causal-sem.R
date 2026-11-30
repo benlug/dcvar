@@ -39,7 +39,7 @@ simulate_dcvar_causal_sem <- function(n = 400, model = "latent_covariate",
                                       seed = NULL, target_weights = c(0.5, 0.5),
                                       parameter_prior = FALSE, priors = list()) {
   model <- .causal_sem_validate_model(model)
-  .causal_sem_validate_flag(parameter_prior, "parameter_prior")
+  .validate_scalar_logical(parameter_prior, "parameter_prior")
   target_weights <- .causal_sem_validate_weights(target_weights)
   priors <- .causal_sem_priors(priors)
   if (!is.numeric(n) || !is.null(dim(n)) || !length(n) %in% c(1L, 2L) ||
@@ -51,14 +51,8 @@ simulate_dcvar_causal_sem <- function(n = 400, model = "latent_covariate",
   if (any(sizes < 1) || sum(sizes) > .Machine$integer.max) {
     cli_abort("The total size must allow at least one person in each group.")
   }
-  if (!is.null(seed)) {
-    if (!is.numeric(seed) || !is.null(dim(seed)) ||
-        length(seed) != 1L || !is.finite(seed) ||
-        seed < 0 || seed > .Machine$integer.max || seed != floor(seed)) {
-      cli_abort("{.arg seed} must be NULL or a non-negative integer.")
-    }
-    set.seed(seed)
-  }
+  .validate_seed(seed)
+  if (!is.null(seed)) set.seed(seed)
   if (parameter_prior) {
     if (length(parameters) || !is.null(thresholds)) {
       cli_abort("Use {.arg parameter_prior} without explicit parameters or thresholds.")

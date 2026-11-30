@@ -95,3 +95,34 @@ test_that("pit_values honor preserved time values", {
 
   expect_equal(unique(pit_df$time), attr(fit$stan_data, "time_values")[-1])
 })
+
+test_that("plot_pit normalizes histogram density per facet rather than globally", {
+  u <- seq(0.025, 0.975, by = 0.05)
+  eps_vals <- stats::qnorm(u)
+  n_eff <- length(u)
+  var_names <- c(
+    paste0("eps[", seq_len(n_eff), ",1]"),
+    paste0("eps[", seq_len(n_eff), ",2]"),
+    "sigma_eps[1]", "sigma_eps[2]"
+  )
+  mat <- matrix(rep(c(eps_vals, eps_vals, 1, 1), each = 4L), nrow = 4L)
+  colnames(mat) <- var_names
+  stub_fit <- structure(
+    list(
+      fit = posterior::as_draws_array(array(
+        mat, dim = c(4L, 1L, ncol(mat)),
+        dimnames = list(NULL, NULL, var_names)
+      )),
+      stan_data = list(n_time = n_eff + 1L, D = 2L),
+      vars = c("y1", "y2"),
+      margins = "normal",
+      backend = "rstan"
+    ),
+    class = c("dcvar_constant_fit", "dcvar_model_fit")
+  )
+
+  p <- plot_pit(stub_fit, bins = 10L)
+  ld <- ggplot2::layer_data(p, 1L)
+  facet_means <- tapply(ld$density, ld$PANEL, mean)
+  expect_equal(unname(as.numeric(facet_means)), c(1, 1), tolerance = 1e-8)
+})

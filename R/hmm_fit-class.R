@@ -9,24 +9,17 @@ new_dcvar_hmm_fit <- function(fit, stan_data, K, vars, standardized,
                               backend = "rstan", priors, meta,
                               switch = NULL, switching = FALSE,
                               margins_matrix = NULL) {
-  structure(
-    list(
-      fit = fit,
-      stan_data = stan_data,
-      model = "hmm",
-      K = K,
-      vars = vars,
-      standardized = standardized,
-      margins = margins,
-      skew_direction = skew_direction,
-      switch = switch,
-      switching = switching,
-      margins_matrix = margins_matrix,
-      backend = backend,
-      priors = priors,
-      meta = meta
-    ),
-    class = c("dcvar_hmm_fit", "dcvar_model_fit")
+  .new_dcvar_model_fit(
+    fit = fit, stan_data = stan_data, model = "hmm", vars = vars,
+    class = c("dcvar_hmm_fit", "dcvar_model_fit"),
+    backend = backend, priors = priors, meta = meta,
+    K = K,
+    standardized = standardized,
+    margins = margins,
+    skew_direction = skew_direction,
+    switch = switch,
+    switching = switching,
+    margins_matrix = margins_matrix
   )
 }
 
@@ -135,10 +128,7 @@ print.dcvar_hmm_summary <- function(x, ...) {
     .print_margin_params(x$var_params)
   }
 
-  cat("\nDiagnostics:\n")
-  cat(sprintf("  Divergences: %d\n", x$diagnostics$n_divergent))
-  cat(sprintf("  Max Rhat: %.3f\n", x$diagnostics$max_rhat))
-  cat(sprintf("  Min ESS bulk: %.0f\n", x$diagnostics$min_ess_bulk))
+  .print_diagnostics_summary(x$diagnostics)
 
   invisible(x)
 }
@@ -151,11 +141,9 @@ print.dcvar_hmm_summary <- function(x, ...) {
 #'   `rho_state`.
 #' @export
 coef.dcvar_hmm_fit <- function(object, ...) {
-  summ <- .fit_summary(object$fit, backend = object$backend)
+  summ <- .fit_means(object$fit, backend = object$backend)
 
   if (isTRUE(object$switching)) {
-    # The switching engine samples state-indexed mu and a Phi baseline + per-state
-    # deviations; margin scales are per config (state when margins switch).
     sw <- object$switch
     K <- object$K
     Mrg_K <- if (isTRUE(sw$margins == 1L)) K else 1L
@@ -171,7 +159,7 @@ coef.dcvar_hmm_fit <- function(object, ...) {
       idx <- match(report[[nm]], summ$variable)
       idx <- idx[!is.na(idx)]
       if (length(idx) > 0L) {
-        result[[nm]] <- stats::setNames(summ$mean[idx], summ$variable[idx])
+        result[[nm]] <- setNames(summ$mean[idx], summ$variable[idx])
       }
     }
     result$z_rho <- .extract_required_coef(summ, "^z_rho\\[", "z_rho", "coef.dcvar_hmm_fit()")
@@ -183,7 +171,6 @@ coef.dcvar_hmm_fit <- function(object, ...) {
     mu = .extract_required_coef(summ, "^mu\\[", "mu", "coef.dcvar_hmm_fit()"),
     Phi = .extract_required_coef(summ, "^Phi\\[", "Phi", "coef.dcvar_hmm_fit()")
   )
-  # Margin-specific scale params before HMM-specific params
   margins <- object$margins %||% "normal"
   result <- c(result, .extract_margin_coefs(summ, margins))
   result$z_rho <- .extract_required_coef(summ, "^z_rho\\[", "z_rho", "coef.dcvar_hmm_fit()")
@@ -201,7 +188,7 @@ coef.dcvar_hmm_fit <- function(object, ...) {
 plot.dcvar_hmm_fit <- function(x,
                                type = c("rho", "states", "transition", "phi", "diagnostics", "ppc", "pit"),
                                ...) {
-  type <- match.arg(type)
+  type <- arg_match(type)
   if (isTRUE(x$switching) && type %in% c("phi", "ppc", "pit")) {
     cli_abort(c(
       "{.code plot(type = \"{type}\")} is not available for state-specific HMM fits.",

@@ -2,6 +2,74 @@
 # predict() and fitted() methods
 # ============================================================================
 
+#' Internal: back-transform standardized fitted matrix to original scale
+#' @noRd
+.unstandardize_fitted_matrix <- function(y_hat, object, type) {
+  if (identical(type, "response") && isTRUE(object$standardized)) {
+    Y_means <- attr(object$stan_data, "Y_means")
+    Y_sds <- attr(object$stan_data, "Y_sds")
+    if (!is.null(Y_means) && !is.null(Y_sds)) {
+      for (d in seq_len(ncol(y_hat))) {
+        y_hat[, d] <- y_hat[, d] * Y_sds[d] + Y_means[d]
+      }
+    }
+  }
+  y_hat
+}
+
+#' Internal: back-transform standardized prediction interval data frame
+#' @noRd
+.unstandardize_prediction_df <- function(out, object, type) {
+  if (identical(type, "response") && isTRUE(object$standardized)) {
+    Y_means <- attr(object$stan_data, "Y_means")
+    Y_sds <- attr(object$stan_data, "Y_sds")
+    vars <- object$vars
+    if (!is.null(Y_means) && !is.null(Y_sds)) {
+      for (d in seq_along(vars)) {
+        idx <- out$variable == vars[d]
+        out$mean[idx] <- out$mean[idx] * Y_sds[d] + Y_means[d]
+        out$lower[idx] <- out$lower[idx] * Y_sds[d] + Y_means[d]
+        out$upper[idx] <- out$upper[idx] * Y_sds[d] + Y_means[d]
+      }
+    }
+  }
+  out
+}
+
+#' Internal: assemble plug-in normal prediction intervals from fitted means and SDs
+#' @noRd
+.build_normal_ci_df <- function(time, vars, fit_df, sigma_mat, ci_level, unit = NULL) {
+  z_crit <- stats::qnorm(1 - (1 - ci_level) / 2)
+  D <- length(vars)
+  if (!is.matrix(sigma_mat)) {
+    sigma_mat <- matrix(rep(sigma_mat, each = length(time)), nrow = length(time), ncol = D)
+  }
+  rows <- lapply(seq_len(D), function(d) {
+    mean_d <- fit_df[[vars[d]]]
+    sd_d <- sigma_mat[, d]
+    if (is.null(unit)) {
+      data.frame(
+        time = time,
+        variable = vars[d],
+        mean = mean_d,
+        lower = mean_d - z_crit * sd_d,
+        upper = mean_d + z_crit * sd_d
+      )
+    } else {
+      data.frame(
+        unit = unit,
+        time = time,
+        variable = vars[d],
+        mean = mean_d,
+        lower = mean_d - z_crit * sd_d,
+        upper = mean_d + z_crit * sd_d,
+        check.names = FALSE
+      )
+    }
+  })
+  do.call(rbind, rows)
+}
+
 #' Fitted values from a copula VAR model
 #'
 #' Returns the one-step-ahead fitted values (posterior mean of y_hat) from the
@@ -34,7 +102,7 @@
 #'   (`type = "response"`).
 #' @export
 fitted.dcvar_model_fit <- function(object, type = c("link", "response"), ...) {
-  type <- match.arg(type)
+  type <- arg_match(type)
   D <- object$stan_data$D
   n_time_obs <- object$stan_data$n_time
   Y <- object$stan_data$Y
@@ -74,36 +142,17 @@ fitted.dcvar_model_fit <- function(object, type = c("link", "response"), ...) {
     y_hat[time_index - 1L, ] <- colMeans(y_hat_draws)
   }
 
-  if (type == "response" && isTRUE(object$standardized)) {
-    Y_means <- attr(object$stan_data, "Y_means")
-    Y_sds <- attr(object$stan_data, "Y_sds")
-    if (!is.null(Y_means) && !is.null(Y_sds)) {
-      for (d in seq_len(D)) {
-        y_hat[, d] <- y_hat[, d] * Y_sds[d] + Y_means[d]
-      }
-    }
-  }
-
+  y_hat <- .unstandardize_fitted_matrix(y_hat, object, type)
   out <- data.frame(time = .observed_time_values(object$stan_data, drop_first = TRUE), y_hat)
   names(out) <- c("time", object$vars)
   out
 }
 
 
-#' One-step-ahead fitted values for a Markov-switching HMM fit
-#'
-#' For a state-specific `dcvar_hmm()` fit the one-step prediction is the
-#' smoothed-state mixture `sum_k gamma[t, k] * (mu_k + Phi_k (Y[t] - mu_k))`,
-#' evaluated at posterior means. A non-switching HMM fit delegates to the shared
-#' method.
-#'
-#' @param object A `dcvar_hmm_fit` object.
-#' @param type `"link"` (default) or `"response"` (back-transform to the data scale).
-#' @param ... Additional arguments (unused).
-#' @return A data frame with a `time` column and one column per variable.
+#' @rdname fitted.dcvar_model_fit
 #' @export
 fitted.dcvar_hmm_fit <- function(object, type = c("link", "response"), ...) {
-  type <- match.arg(type)
+  type <- arg_match(type)
   if (!isTRUE(object$switching)) {
     return(NextMethod())
   }
@@ -126,29 +175,14 @@ fitted.dcvar_hmm_fit <- function(object, type = c("link", "response"), ...) {
     y_hat[t, ] <- pred
   }
 
-  if (type == "response" && isTRUE(object$standardized)) {
-    Y_means <- attr(object$stan_data, "Y_means")
-    Y_sds <- attr(object$stan_data, "Y_sds")
-    if (!is.null(Y_means) && !is.null(Y_sds)) {
-      for (d in seq_len(D)) y_hat[, d] <- y_hat[, d] * Y_sds[d] + Y_means[d]
-    }
-  }
-
+  y_hat <- .unstandardize_fitted_matrix(y_hat, object, type)
   out <- data.frame(time = .observed_time_values(object$stan_data, drop_first = TRUE), y_hat)
   names(out) <- c("time", object$vars)
   out
 }
 
 
-#' Prediction intervals for a Markov-switching HMM fit
-#'
-#' State-specific HMM fits do not yet support marginal prediction intervals (the
-#' predictive is a regime mixture). Non-switching fits delegate to the shared
-#' method.
-#'
-#' @param object A `dcvar_hmm_fit` object.
-#' @param ... Passed to the shared method for non-switching fits.
-#' @return A data frame of prediction intervals (non-switching fits only).
+#' @rdname predict.dcvar_model_fit
 #' @export
 predict.dcvar_hmm_fit <- function(object, ...) {
   if (isTRUE(object$switching)) {
@@ -164,36 +198,32 @@ predict.dcvar_hmm_fit <- function(object, ...) {
 #' Internal: extract posterior mean unit-specific Phi coefficients
 #' @noRd
 .multilevel_phi_means <- function(object) {
-  re <- random_effects(object)
-  unit_ids <- attr(object$stan_data, "ids")
-  if (is.null(unit_ids)) {
-    unit_ids <- seq_len(object$N)
-  }
-  unit_ids <- as.character(unit_ids)
-
-  param_names <- c("phi11", "phi12", "phi21", "phi22")
-  phi_means <- matrix(
-    NA_real_,
-    nrow = object$N,
-    ncol = length(param_names),
-    dimnames = list(unit_ids, param_names)
+  N <- object$N
+  unit_ids <- as.character(attr(object$stan_data, "ids") %||% seq_len(N))
+  req_vars <- paste0(
+    "phi_unit[",
+    rep(seq_len(N), each = 4L),
+    ",",
+    rep(seq_len(4L), times = N),
+    "]"
   )
-
-  for (i in seq_len(object$N)) {
-    for (p in param_names) {
-      row <- which(as.character(re$unit) == unit_ids[i] & re$parameter == p)
-      if (length(row) != 1L) {
-        cli_abort(c(
-          "{.fun fitted} and {.fun predict} require unit-specific VAR coefficients that are not present in the fitted model.",
-          "i" = "Missing random effect: {.val {p}} for unit {.val {unit_ids[i]}}.",
-          "i" = "Custom Stan files must preserve the expected parameter names."
-        ))
-      }
-      phi_means[i, p] <- re$mean[row]
-    }
-  }
-
-  phi_means
+  summ <- .fit_means(
+    object$fit,
+    variables = "phi_unit",
+    backend = object$backend,
+    required = req_vars,
+    required_type = "exact",
+    context = ".multilevel_phi_means()",
+    output_type = "parameter"
+  )
+  rows <- match(req_vars, summ$variable)
+  matrix(
+    summ$mean[rows],
+    nrow = N,
+    ncol = 4L,
+    byrow = TRUE,
+    dimnames = list(unit_ids, c("phi11", "phi12", "phi21", "phi22"))
+  )
 }
 
 
@@ -252,7 +282,7 @@ predict.dcvar_hmm_fit <- function(object, ...) {
 #' @rdname fitted.dcvar_model_fit
 #' @export
 fitted.dcvar_multilevel_fit <- function(object, type = c("link", "response"), ...) {
-  type <- match.arg(type)
+  type <- arg_match(type)
   .multilevel_fitted_values(object, response = identical(type, "response"))
 }
 
@@ -260,7 +290,7 @@ fitted.dcvar_multilevel_fit <- function(object, type = c("link", "response"), ..
 #' @rdname fitted.dcvar_model_fit
 #' @export
 fitted.dcvar_multilevel_tv_fit <- function(object, type = c("link", "response"), ...) {
-  type <- match.arg(type)
+  type <- arg_match(type)
   if (!isTRUE(object$tv_phi)) {
     return(NextMethod())
   }
@@ -425,19 +455,18 @@ fitted.dcvar_multilevel_tv_fit <- function(object, type = c("link", "response"),
   y <- object$stan_data$y
   n_time_obs <- object$stan_data$n_time
 
-  summ <- .fit_summary(
+  summ <- .fit_means(
     object$fit,
-    variables = NULL,
+    variables = c("mu", "Phi"),
     backend = object$backend,
     required = c("^mu\\[", "^Phi\\["),
     required_type = "pattern",
     context = ".sem_naive_fitted_values()",
-    output_type = "parameter group",
-    mean
+    output_type = "parameter group"
   )
   get_mean <- function(name) {
-    row <- which(summ$variable == name)
-    if (length(row) != 1L) {
+    row <- match(name, summ$variable)
+    if (is.na(row)) {
       cli_abort("Naive SEM fitted values require Stan output {.val {name}}.")
     }
     summ$mean[row]
@@ -468,7 +497,7 @@ fitted.dcvar_multilevel_tv_fit <- function(object, type = c("link", "response"),
 #' @rdname fitted.dcvar_model_fit
 #' @export
 fitted.dcvar_sem_fit <- function(object, type = c("link", "response"), ...) {
-  type <- match.arg(type)
+  type <- arg_match(type)
   if (identical(object$method %||% "indicator", "naive")) {
     return(.sem_naive_fitted_values(object))
   }
@@ -514,7 +543,7 @@ fitted.dcvar_sem_fit <- function(object, type = c("link", "response"), ...) {
 #' @export
 predict.dcvar_model_fit <- function(object, type = c("link", "response"),
                                     ci_level = 0.95, ...) {
-  type <- match.arg(type)
+  type <- arg_match(type)
   .validate_interval_level(ci_level, arg_name = "ci_level")
   margins <- object$margins %||% "normal"
   if (!all(margins == "normal")) {
@@ -532,46 +561,16 @@ predict.dcvar_model_fit <- function(object, type = c("link", "response"),
   sigma_cols <- paste0("sigma_eps[", seq_len(object$stan_data$D), "]")
   sigma_eps <- colMeans(sigma_draws[, sigma_cols, drop = FALSE])
 
-  z_crit <- stats::qnorm(1 - (1 - ci_level) / 2)
-
-  D <- object$stan_data$D
-  vars <- object$vars
-
-  rows <- list()
   time_values <- .observed_time_values(object$stan_data, drop_first = TRUE)
-  for (d in seq_len(D)) {
-    rows[[d]] <- data.frame(
-      time = time_values,
-      variable = vars[d],
-      mean = fit_df[[vars[d]]],
-      lower = fit_df[[vars[d]]] - z_crit * sigma_eps[d],
-      upper = fit_df[[vars[d]]] + z_crit * sigma_eps[d]
-    )
-  }
-
-  out <- do.call(rbind, rows)
-
-  if (type == "response" && isTRUE(object$standardized)) {
-    Y_means <- attr(object$stan_data, "Y_means")
-    Y_sds <- attr(object$stan_data, "Y_sds")
-    if (!is.null(Y_means) && !is.null(Y_sds)) {
-      for (d in seq_len(D)) {
-        idx <- out$variable == vars[d]
-        out$mean[idx] <- out$mean[idx] * Y_sds[d] + Y_means[d]
-        out$lower[idx] <- out$lower[idx] * Y_sds[d] + Y_means[d]
-        out$upper[idx] <- out$upper[idx] * Y_sds[d] + Y_means[d]
-      }
-    }
-  }
-
-  out
+  out <- .build_normal_ci_df(time_values, object$vars, fit_df, sigma_eps, ci_level)
+  .unstandardize_prediction_df(out, object, type)
 }
 
 #' @rdname predict.dcvar_model_fit
 #' @export
 predict.dcvar_multilevel_fit <- function(object, type = c("link", "response"),
                                          ci_level = 0.95, ...) {
-  type <- match.arg(type)
+  type <- arg_match(type)
   .validate_interval_level(ci_level, arg_name = "ci_level")
   margins <- object$margins %||% "normal"
   if (!all(margins == "normal")) {
@@ -579,32 +578,15 @@ predict.dcvar_multilevel_fit <- function(object, type = c("link", "response"),
   }
 
   fit_df <- .multilevel_fitted_values(object, response = identical(type, "response"))
-  sigma <- coef(object)$sigma
-  sigma <- as.numeric(sigma)
-  z_crit <- stats::qnorm(1 - (1 - ci_level) / 2)
-
-  rows <- vector("list", length(object$vars))
-  for (d in seq_along(object$vars)) {
-    mean <- fit_df[[object$vars[d]]]
-    rows[[d]] <- data.frame(
-      unit = fit_df$unit,
-      time = fit_df$time,
-      variable = object$vars[d],
-      mean = mean,
-      lower = mean - z_crit * sigma[d],
-      upper = mean + z_crit * sigma[d],
-      check.names = FALSE
-    )
-  }
-
-  do.call(rbind, rows)
+  sigma <- as.numeric(coef(object)$sigma)
+  .build_normal_ci_df(fit_df$time, object$vars, fit_df, sigma, ci_level, unit = fit_df$unit)
 }
 
 #' @rdname predict.dcvar_model_fit
 #' @export
 predict.dcvar_multilevel_tv_fit <- function(object, type = c("link", "response"),
                                             ci_level = 0.95, ...) {
-  type <- match.arg(type)
+  type <- arg_match(type)
   .validate_interval_level(ci_level, arg_name = "ci_level")
   margins <- object$margins %||% "normal"
   if (!all(margins == "normal")) {
@@ -640,30 +622,15 @@ predict.dcvar_multilevel_tv_fit <- function(object, type = c("link", "response")
     matrix(rep(sigma_eps, each = n_time_eff), n_time_eff, D)
   }
 
-  z_crit <- stats::qnorm(1 - (1 - ci_level) / 2)
-  rows <- vector("list", length(object$vars))
-  for (d in seq_along(object$vars)) {
-    mean <- fit_df[[object$vars[d]]]
-    sigma <- rep(sigma_mat[, d], times = object$N)
-    rows[[d]] <- data.frame(
-      unit = fit_df$unit,
-      time = fit_df$time,
-      variable = object$vars[d],
-      mean = mean,
-      lower = mean - z_crit * sigma,
-      upper = mean + z_crit * sigma,
-      check.names = FALSE
-    )
-  }
-
-  do.call(rbind, rows)
+  sigma_panel <- sigma_mat[rep(seq_len(n_time_eff), times = object$N), , drop = FALSE]
+  .build_normal_ci_df(fit_df$time, object$vars, fit_df, sigma_panel, ci_level, unit = fit_df$unit)
 }
 
 #' @rdname predict.dcvar_model_fit
 #' @export
 predict.dcvar_sem_fit <- function(object, type = c("link", "response"),
                                   ci_level = 0.95, ...) {
-  type <- match.arg(type)
+  type <- arg_match(type)
   .validate_interval_level(ci_level, arg_name = "ci_level")
   if (identical(object$method %||% "indicator", "naive")) {
     margins <- object$margins %||% "normal"
@@ -672,19 +639,7 @@ predict.dcvar_sem_fit <- function(object, type = c("link", "response"),
     }
     fit_df <- .sem_naive_fitted_values(object)
     sigma <- as.numeric(coef(object)$sigma)
-    z_crit <- stats::qnorm(1 - (1 - ci_level) / 2)
-    rows <- vector("list", length(object$vars))
-    for (d in seq_along(object$vars)) {
-      mean <- fit_df[[object$vars[d]]]
-      rows[[d]] <- data.frame(
-        time = fit_df$time,
-        variable = object$vars[d],
-        mean = mean,
-        lower = mean - z_crit * sigma[d],
-        upper = mean + z_crit * sigma[d]
-      )
-    }
-    return(do.call(rbind, rows))
+    return(.build_normal_ci_df(fit_df$time, object$vars, fit_df, sigma, ci_level))
   }
 
   state_summaries <- .sem_state_summaries(object)
@@ -703,9 +658,8 @@ predict.dcvar_sem_fit <- function(object, type = c("link", "response"),
 #' @rdname fitted.dcvar_model_fit
 #' @export
 fitted.dcvar_tv_fit <- function(object, type = c("link", "response"), ...) {
-  type <- match.arg(type)
+  type <- arg_match(type)
   if (!isTRUE(object$tv_phi)) {
-    # Constant Phi: the inherited one-step-ahead computation is correct.
     return(NextMethod())
   }
 
@@ -747,16 +701,7 @@ fitted.dcvar_tv_fit <- function(object, type = c("link", "response"), ...) {
     y_hat[t_eff, ] <- colMeans(y_hat_draws)
   }
 
-  if (type == "response" && isTRUE(object$standardized)) {
-    Y_means <- attr(object$stan_data, "Y_means")
-    Y_sds <- attr(object$stan_data, "Y_sds")
-    if (!is.null(Y_means) && !is.null(Y_sds)) {
-      for (d in seq_len(D)) {
-        y_hat[, d] <- y_hat[, d] * Y_sds[d] + Y_means[d]
-      }
-    }
-  }
-
+  y_hat <- .unstandardize_fitted_matrix(y_hat, object, type)
   out <- data.frame(time = .observed_time_values(object$stan_data, drop_first = TRUE), y_hat)
   names(out) <- c("time", object$vars)
   out
@@ -767,7 +712,7 @@ fitted.dcvar_tv_fit <- function(object, type = c("link", "response"), ...) {
 #' @export
 predict.dcvar_tv_fit <- function(object, type = c("link", "response"),
                                  ci_level = 0.95, ...) {
-  type <- match.arg(type)
+  type <- arg_match(type)
   .validate_interval_level(ci_level, arg_name = "ci_level")
   margins <- object$margins %||% "normal"
   if (!all(margins == "normal")) {
@@ -777,19 +722,19 @@ predict.dcvar_tv_fit <- function(object, type = c("link", "response"),
   fit_df <- stats::fitted(object, type = "link")
   D <- object$stan_data$D
   n_time_eff <- object$stan_data$n_time - 1L
-  vars <- object$vars
 
-  # Per-time plug-in scales: posterior-mean sigma_t when the scales vary,
-  # otherwise the constant posterior-mean sigma_eps tiled over time.
   sigma_mat <- if (isTRUE(object$tv_sigma)) {
-    summ <- .fit_summary(object$fit, backend = object$backend)
+    sigma_draws <- posterior::as_draws_matrix(.fit_draws(
+      object$fit, "sigma_t", backend = object$backend,
+      required = .stan_output_group_pattern("sigma_t"),
+      required_type = "pattern",
+      context = "predict.dcvar_tv_fit()",
+      output_type = "generated quantity"
+    ))
     out <- matrix(NA_real_, n_time_eff, D)
     for (d in seq_len(D)) {
-      rows <- match(paste0("sigma_t[", seq_len(n_time_eff), ",", d, "]"), summ$variable)
-      if (anyNA(rows)) {
-        cli_abort("Predictions require the Stan output {.val sigma_t}, which is missing from the fit.")
-      }
-      out[, d] <- summ$mean[rows]
+      cols <- paste0("sigma_t[", seq_len(n_time_eff), ",", d, "]")
+      out[, d] <- colMeans(sigma_draws[, cols, drop = FALSE])
     }
     out
   } else {
@@ -804,33 +749,7 @@ predict.dcvar_tv_fit <- function(object, type = c("link", "response"),
     matrix(rep(sigma_eps, each = n_time_eff), n_time_eff, D)
   }
 
-  z_crit <- stats::qnorm(1 - (1 - ci_level) / 2)
   time_values <- .observed_time_values(object$stan_data, drop_first = TRUE)
-
-  rows <- list()
-  for (d in seq_len(D)) {
-    rows[[d]] <- data.frame(
-      time = time_values,
-      variable = vars[d],
-      mean = fit_df[[vars[d]]],
-      lower = fit_df[[vars[d]]] - z_crit * sigma_mat[, d],
-      upper = fit_df[[vars[d]]] + z_crit * sigma_mat[, d]
-    )
-  }
-  out <- do.call(rbind, rows)
-
-  if (type == "response" && isTRUE(object$standardized)) {
-    Y_means <- attr(object$stan_data, "Y_means")
-    Y_sds <- attr(object$stan_data, "Y_sds")
-    if (!is.null(Y_means) && !is.null(Y_sds)) {
-      for (d in seq_len(D)) {
-        idx <- out$variable == vars[d]
-        out$mean[idx] <- out$mean[idx] * Y_sds[d] + Y_means[d]
-        out$lower[idx] <- out$lower[idx] * Y_sds[d] + Y_means[d]
-        out$upper[idx] <- out$upper[idx] * Y_sds[d] + Y_means[d]
-      }
-    }
-  }
-
-  out
+  out <- .build_normal_ci_df(time_values, object$vars, fit_df, sigma_mat, ci_level)
+  .unstandardize_prediction_df(out, object, type)
 }

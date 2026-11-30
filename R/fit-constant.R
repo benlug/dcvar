@@ -87,7 +87,8 @@ dcvar_constant <- function(data, vars,
                            ...) {
   backend <- .resolve_backend(backend)
   .validate_sampling_args(chains, iter_warmup, iter_sampling,
-                          adapt_delta, max_treedepth)
+                          adapt_delta, max_treedepth,
+                          seed = seed, refresh = refresh)
   margins <- .normalize_margins_spec(margins)
   .validate_margins(margins, skew_direction)
   .validate_copula(copula)
@@ -99,7 +100,6 @@ dcvar_constant <- function(data, vars,
     ))
   }
 
-  # Prepare data
   stan_data <- prepare_constant_data(
     data, vars, time_var, standardize, margins, skew_direction,
     prior_mu_sd, prior_phi_sd, prior_sigma_eps_rate,
@@ -107,8 +107,6 @@ dcvar_constant <- function(data, vars,
     allow_gaps = allow_gaps
   )
   if (identical(copula, "clayton")) {
-    # Clayton models parameterize dependence via theta (fixed lognormal
-    # prior), so the Gaussian-copula z_rho prior does not apply.
     if (!isTRUE(all.equal(prior_z_rho_sd, 1))) {
       cli_warn(c(
         "{.arg prior_z_rho_sd} is ignored for {.val clayton} copula fits.",
@@ -119,29 +117,14 @@ dcvar_constant <- function(data, vars,
   }
   attr(stan_data, "copula") <- copula
 
-  margins_label <- if (all(margins == "normal")) {
-    ""
-  } else {
-    paste0(" [", paste(margins, collapse = ", "), "]")
-  }
+  margins_label <- .format_margins_bracket(margins)
   copula_label <- if (identical(copula, "gaussian")) "" else paste0(" [", copula, " copula]")
   cli_inform("Fitting constant copula model{margins_label}{copula_label} (n_time = {stan_data$n_time}, D = {stan_data$D})...")
 
-  # Compile model
-  model <- .compile_model("constant", margins = margins, copula = copula,
-                          stan_file = stan_file, backend = backend)
-
-  # Default init
-  if (is.null(init)) {
-    D <- stan_data$D
-    init <- function() .init_constant_params(D, margins, copula = copula)
-  }
-
-  cores <- .normalize_cores(cores, chains)
-
-  # Fit
-  fit <- .sample_model(
-    compiled_model = model,
+  target_stan_file <- stan_file %||% dcvar_stan_path("constant", margins = margins, copula = copula)
+  D <- stan_data$D
+  sampled <- .execute_stan_fit(
+    stan_file = target_stan_file,
     stan_data = stan_data,
     backend = backend,
     chains = chains,
@@ -152,13 +135,13 @@ dcvar_constant <- function(data, vars,
     seed = seed,
     cores = cores,
     init = init,
+    default_init_fn = \() .init_constant_params(D, margins, copula = copula),
     refresh = refresh,
     ...
   )
 
-  # Wrap in S3 class
   out <- new_dcvar_constant_fit(
-    fit = fit,
+    fit = sampled$fit,
     stan_data = stan_data,
     vars = vars,
     standardized = standardize,
@@ -172,19 +155,10 @@ dcvar_constant <- function(data, vars,
         phi_sd = prior_phi_sd,
         sigma_eps_rate = prior_sigma_eps_rate
       ),
-      # z_rho_sd does not apply to Clayton fits; recording it would suggest
-      # the prior was used.
       if (identical(copula, "gaussian")) list(z_rho_sd = prior_z_rho_sd),
       list(copula = copula)
     ),
-    meta = list(
-      chains = chains,
-      iter_warmup = iter_warmup,
-      iter_sampling = iter_sampling,
-      adapt_delta = adapt_delta,
-      max_treedepth = max_treedepth,
-      seed = seed
-    )
+    meta = sampled$meta
   )
 
   .report_sampling_outcome(out$fit, "Constant copula",

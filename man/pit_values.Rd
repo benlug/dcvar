@@ -5,6 +5,8 @@
 \alias{pit_values.default}
 \alias{pit_values.dcvar_hmm_fit}
 \alias{pit_values.dcvar_model_fit}
+\alias{pit_values.dcvar_multilevel_fit}
+\alias{pit_values.dcvar_sem_fit}
 \alias{pit_values.dcvar_tv_fit}
 \title{Extract PIT values from a fitted model}
 \usage{
@@ -15,6 +17,10 @@ pit_values(object, ...)
 \method{pit_values}{dcvar_hmm_fit}(object, ...)
 
 \method{pit_values}{dcvar_model_fit}(object, ...)
+
+\method{pit_values}{dcvar_multilevel_fit}(object, ...)
+
+\method{pit_values}{dcvar_sem_fit}(object, ...)
 
 \method{pit_values}{dcvar_tv_fit}(object, ...)
 }
@@ -36,6 +42,7 @@ predictive PIT values.
 PIT values are computed from posterior mean residuals and posterior mean
 margin parameters. Treat them as a fast plug-in diagnostic rather than an
 exact posterior predictive transform that integrates over full posterior
-uncertainty. PIT diagnostics are currently implemented for the three core
-single-level fit classes only.
+uncertainty. PIT diagnostics are implemented for single-level fit classes
+(\code{dcvar_fit}, \code{dcvar_tv_fit}, \code{dcvar_constant_fit}, \code{dcvar_covariate_fit},
+and non-switching \code{dcvar_hmm_fit}).
 }

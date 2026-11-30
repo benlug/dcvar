@@ -44,8 +44,15 @@ plot_rho <- function(object, show_ci = TRUE, ci_level = 0.95, inner_level = 0.80
   if (is.null(title)) {
     model_name <- switch(object$model,
       dcvar = "DC-VAR",
+      dcvar_tv = "TV DC-VAR",
+      dcvar_covariate = "Covariate DC-VAR",
+      dcvar_covariate_nodrift = "Covariate DC-VAR (no drift)",
       hmm = "HMM Copula",
       constant = "Constant Copula",
+      multilevel = "Multilevel Copula VAR",
+      multilevel_tv = "TV Multilevel Copula VAR",
+      sem = "SEM Copula VAR",
+      sem_tv = "TV SEM Copula VAR",
       object$model
     )
     title <- paste0("Time-Varying Copula Dependence (", model_name, ")")
@@ -150,7 +157,7 @@ plot_phi <- function(object, var_names = NULL, ...) {
   }
 
   summ <- .fit_summary(
-    object$fit, variables = NULL, backend = object$backend,
+    object$fit, variables = "Phi", backend = object$backend,
     required = .stan_output_group_pattern("Phi"),
     required_type = "pattern",
     context = "plot_phi()",
@@ -217,6 +224,36 @@ plot_phi <- function(object, var_names = NULL, ...) {
 #' @return A combined ggplot object (via patchwork).
 #' @export
 plot_diagnostics <- function(object, ...) {
+  if (inherits(object, "dcvar_causal_sem_fit")) {
+    trace_pars <- if (object$model %in% c("latent_covariate", "latent_outcome")) {
+      c("alpha[1]", "alpha[2]", "beta[1]", "beta[2]", "sigma_y[1]", "sigma_y[2]")
+    } else {
+      c("alpha_m[1]", "alpha_m[2]", "alpha_y[1]", "alpha_y[2]", "d[1]", "d[2]")
+    }
+    draws_array <- draws(object)
+    p1 <- bayesplot::mcmc_trace(draws_array, pars = trace_pars) +
+      ggplot2::ggtitle("Trace Plots")
+    diag <- dcvar_diagnostics(object)
+    rhats <- diag$parameters$rhat[is.finite(diag$parameters$rhat)]
+    p2 <- bayesplot::mcmc_rhat(rhats) +
+      ggplot2::ggtitle("R-hat Diagnostics")
+    n_eff_ratio <- diag$parameters$ess_bulk[is.finite(diag$parameters$ess_bulk)]
+    meta <- object$sampling %||% object$meta
+    total_draws <- meta$iter_sampling * meta$chains
+    p3 <- bayesplot::mcmc_neff(n_eff_ratio / total_draws) +
+      ggplot2::ggtitle("Effective Sample Size Ratio")
+    bottom_row <- patchwork::wrap_plots(p2, p3, ncol = 2)
+    return(
+      (p1 / bottom_row) +
+        patchwork::plot_annotation(
+          title = "MCMC Diagnostics",
+          theme = ggplot2::theme(
+            plot.title = ggplot2::element_text(face = "bold", size = 14)
+          )
+        )
+    )
+  }
+
   margins <- object$margins %||% "normal"
 
   trace_pars <- if (object$model == "hmm" && isTRUE(object$switching)) {
@@ -250,6 +287,33 @@ plot_diagnostics <- function(object, ...) {
       use.names = FALSE
     )
     c(mu_pars, phi_pars, margin_pars, paste0("rho_state[", seq_len(K), "]"))
+  } else if (object$model == "dcvar_tv") {
+    n_phi_tv <- sum(object$phi_tv_mask %||% .resolve_phi_tv_mask(isTRUE(object$tv_phi)))
+    c(
+      "mu[1]", "mu[2]",
+      .mixed_plot_margin_vars(rep(margins, length.out = 2L)),
+      "sigma_omega",
+      if (isTRUE(object$tv_phi)) paste0("tau_phi[", seq_len(n_phi_tv), "]"),
+      if (isTRUE(object$tv_sigma)) paste0("tau_sigma[", 1:2, "]")
+    )
+  } else if (object$model == "multilevel_tv") {
+    n_phi_tv <- sum(object$phi_tv_mask %||% .resolve_phi_tv_mask(isTRUE(object$tv_phi)))
+    c(
+      paste0("phi_bar[", 1:4, "]"),
+      .mixed_plot_margin_vars(rep(margins, length.out = 2L)),
+      "rho",
+      if (isTRUE(object$tv_phi)) paste0("tau_phi_tv[", seq_len(n_phi_tv), "]"),
+      if (isTRUE(object$tv_sigma)) paste0("tau_sigma[", 1:2, "]")
+    )
+  } else if (object$model == "sem_tv") {
+    n_phi_tv <- sum(object$phi_tv_mask %||% .resolve_phi_tv_mask(isTRUE(object$tv_phi)))
+    c(
+      "mu[1]", "mu[2]", "Phi[1,1]", "Phi[2,2]",
+      .mixed_plot_margin_vars(rep(margins, length.out = 2L)),
+      "sigma_omega",
+      if (isTRUE(object$tv_phi)) paste0("tau_phi[", seq_len(n_phi_tv), "]"),
+      if (isTRUE(object$tv_sigma)) paste0("tau_sigma[", 1:2, "]")
+    )
   } else if (object$model == "multilevel") {
     phi_bars <- paste0("phi_bar[", 1:4, "]")
     if (.uses_sem_multilevel_mixed_engine("multilevel", margins)) {
@@ -275,45 +339,34 @@ plot_diagnostics <- function(object, ...) {
     } else {
       c("mu[1]", "mu[2]", "phi11", "phi22", "sigma[1]", "sigma[2]", "rho")
     }
-  } else if (.is_mixed_margins(margins)) {
-    c("mu[1]", "mu[2]", .mixed_plot_margin_vars(margins))
-  } else if (margins[[1L]] == "normal") {
-    c("mu[1]", "mu[2]", "sigma_eps[1]", "sigma_eps[2]")
-  } else if (margins[[1L]] == "exponential") {
-    c("mu[1]", "mu[2]", "sigma_exp[1]", "sigma_exp[2]")
-  } else if (margins[[1L]] == "skew_normal") {
-    c("mu[1]", "mu[2]", "omega[1]", "omega[2]", "delta[1]", "delta[2]")
-  } else if (margins[[1L]] == "gamma") {
-    c("mu[1]", "mu[2]", "sigma_gam[1]", "sigma_gam[2]", "shape_gam")
   } else {
-    c("mu[1]", "mu[2]")
-  }
-  if (object$model == "dcvar") trace_pars <- c(trace_pars, "sigma_omega")
-  if (object$model == "dcvar_tv") {
-    # The generic TV model uses the mixed-union parameter block (per-dimension
-    # margin parameters) even for homogeneous margins; add the walk SDs.
-    n_phi_tv <- sum(object$phi_tv_mask %||% .resolve_phi_tv_mask(isTRUE(object$tv_phi)))
-    trace_pars <- c(
-      "mu[1]", "mu[2]",
-      .mixed_plot_margin_vars(rep(margins, length.out = 2L)),
-      "sigma_omega",
-      if (isTRUE(object$tv_phi)) paste0("tau_phi[", seq_len(n_phi_tv), "]"),
-      if (isTRUE(object$tv_sigma)) paste0("tau_sigma[", 1:2, "]")
-    )
-  }
-  if (object$model %in% c("dcvar_covariate", "dcvar_covariate_nodrift")) {
-    trace_pars <- c(trace_pars, "beta_0", paste0("beta[", seq_len(object$stan_data$P), "]"))
-    if (object$model == "dcvar_covariate") trace_pars <- c(trace_pars, "sigma_omega")
-  }
-  if (object$model == "hmm" && !isTRUE(object$switching)) {
-    K <- object$K
-    trace_pars <- c(trace_pars, paste0("rho_state[", 1:K, "]"))
-  }
-  if (object$model == "constant") {
-    trace_pars <- c(
-      trace_pars,
-      if (identical(object$copula %||% "gaussian", "clayton")) "theta" else "rho"
-    )
+    base_pars <- if (.is_mixed_margins(margins)) {
+      c("mu[1]", "mu[2]", .mixed_plot_margin_vars(margins))
+    } else {
+      switch(margins[[1L]],
+        normal = c("mu[1]", "mu[2]", "sigma_eps[1]", "sigma_eps[2]"),
+        exponential = c("mu[1]", "mu[2]", "sigma_exp[1]", "sigma_exp[2]"),
+        skew_normal = c("mu[1]", "mu[2]", "omega[1]", "omega[2]", "delta[1]", "delta[2]"),
+        gamma = c("mu[1]", "mu[2]", "sigma_gam[1]", "sigma_gam[2]", "shape_gam"),
+        c("mu[1]", "mu[2]")
+      )
+    }
+    if (object$model == "dcvar") {
+      c(base_pars, "sigma_omega")
+    } else if (object$model %in% c("dcvar_covariate", "dcvar_covariate_nodrift")) {
+      c(
+        base_pars,
+        "beta_0",
+        paste0("beta[", seq_len(object$stan_data$P), "]"),
+        if (object$model == "dcvar_covariate") "sigma_omega"
+      )
+    } else if (object$model == "hmm") {
+      c(base_pars, paste0("rho_state[", seq_len(object$K), "]"))
+    } else if (object$model == "constant") {
+      c(base_pars, if (identical(object$copula %||% "gaussian", "clayton")) "theta" else "rho")
+    } else {
+      base_pars
+    }
   }
 
   required_patterns <- unique(vapply(
@@ -335,8 +388,13 @@ plot_diagnostics <- function(object, ...) {
   p1 <- bayesplot::mcmc_trace(draws_array, pars = trace_pars) +
     ggplot2::ggtitle("Trace Plots")
 
+  diag_vars <- tryCatch(.diagnostic_parameter_variables(object), error = \(e) NULL)
+  if (!is.null(diag_vars) && !all(diag_vars %in% posterior::variables(draws_array))) {
+    diag_vars <- NULL
+  }
   summ <- .fit_summary(
     object$fit,
+    variables = diag_vars,
     backend = object$backend,
     required = required_patterns,
     required_type = "pattern",
@@ -348,7 +406,8 @@ plot_diagnostics <- function(object, ...) {
     ggplot2::ggtitle("R-hat Diagnostics")
 
   n_eff_ratio <- summ$ess_bulk[is.finite(summ$ess_bulk)]
-  total_draws <- object$meta$iter_sampling * object$meta$chains
+  meta <- object$meta %||% object$sampling
+  total_draws <- meta$iter_sampling * meta$chains
   p3 <- bayesplot::mcmc_neff(n_eff_ratio / total_draws) +
     ggplot2::ggtitle("Effective Sample Size Ratio")
 
@@ -429,7 +488,7 @@ plot_ppc <- function(object, n_sample = 100, ...) {
   # Replicated correlations
   n_draws <- nrow(eps_rep_draws)
   n_sample <- min(n_sample, n_draws)
-  sample_idx <- sample(seq_len(n_draws), n_sample)
+  sample_idx <- .with_preserved_rng(sample(seq_len(n_draws), n_sample))
 
   cor_rep <- numeric(n_sample)
   for (i in seq_along(sample_idx)) {
@@ -527,7 +586,7 @@ plot_random_effects <- function(object, ...) {
     x = .data$unit, y = .data$mean,
     ymin = .data$q2.5, ymax = .data$q97.5
   )) +
-    ggplot2::geom_pointrange(size = 0.3, color = "steelblue") +
+    ggplot2::geom_pointrange(size = 0.3, linewidth = 0.5, color = "steelblue") +
     ggplot2::geom_hline(yintercept = 0, linetype = "dashed", color = "gray50") +
     ggplot2::facet_wrap(~ parameter, scales = "free_y") +
     ggplot2::labs(
@@ -715,7 +774,7 @@ plot_latent_states <- function(object, true_states = NULL, ...) {
   }
 
   p +
-    ggplot2::facet_wrap(stats::as.formula(paste("~", group_col))) +
+    ggplot2::facet_wrap(ggplot2::vars(.data[[group_col]])) +
     ggplot2::labs(x = "Time", y = ylab, title = title) +
     ggplot2::theme_minimal() +
     ggplot2::theme(

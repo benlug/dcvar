@@ -9,25 +9,18 @@ new_dcvar_sem_fit <- function(fit, stan_data, vars, J, lambda, sigma_e,
                                method = "indicator",
                                skew_direction = NULL, backend = "rstan",
                                priors, meta) {
-  structure(
-    list(
-      fit = fit,
-      stan_data = stan_data,
-      model = "sem",
-      vars = vars,
-      standardized = FALSE,
-      margins = margins,
-      method = method,
-      J = J,
-      lambda = lambda,
-      sigma_e = sigma_e,
-      indicators = indicators,
-      skew_direction = skew_direction,
-      backend = backend,
-      priors = priors,
-      meta = meta
-    ),
-    class = c("dcvar_sem_fit", "dcvar_model_fit")
+  .new_dcvar_model_fit(
+    fit = fit, stan_data = stan_data, model = "sem", vars = vars,
+    class = c("dcvar_sem_fit", "dcvar_model_fit"),
+    backend = backend, priors = priors, meta = meta,
+    standardized = FALSE,
+    margins = margins,
+    method = method,
+    J = J,
+    lambda = lambda,
+    sigma_e = sigma_e,
+    indicators = indicators,
+    skew_direction = skew_direction
   )
 }
 
@@ -42,27 +35,22 @@ new_dcvar_sem_tv_fit <- function(fit, stan_data, vars, J, lambda, sigma_e,
                                  tv_sigma = FALSE,
                                  backend = "rstan", priors, meta) {
   phi_tv_mask <- phi_tv_mask %||% .resolve_phi_tv_mask(tv_phi)
-  out <- new_dcvar_sem_fit(
-    fit = fit,
-    stan_data = stan_data,
-    vars = vars,
+  .new_dcvar_model_fit(
+    fit = fit, stan_data = stan_data, model = "sem_tv", vars = vars,
+    class = c("dcvar_sem_tv_fit", "dcvar_sem_fit", "dcvar_model_fit"),
+    backend = backend, priors = priors, meta = meta,
+    standardized = FALSE,
+    margins = margins,
+    method = method,
     J = J,
     lambda = lambda,
     sigma_e = sigma_e,
     indicators = indicators,
-    margins = margins,
-    method = method,
     skew_direction = skew_direction,
-    backend = backend,
-    priors = priors,
-    meta = meta
+    tv_phi = isTRUE(sum(phi_tv_mask) > 0L),
+    phi_tv_mask = phi_tv_mask,
+    tv_sigma = isTRUE(tv_sigma)
   )
-  out$model <- "sem_tv"
-  out$tv_phi <- isTRUE(sum(phi_tv_mask) > 0L)
-  out$phi_tv_mask <- phi_tv_mask
-  out$tv_sigma <- isTRUE(tv_sigma)
-  class(out) <- c("dcvar_sem_tv_fit", "dcvar_sem_fit", "dcvar_model_fit")
-  out
 }
 
 
@@ -148,17 +136,7 @@ summary.dcvar_sem_tv_fit <- function(object, probs = c(0.025, 0.5, 0.975), ...) 
     sigma_e = object$sigma_e,
     components = .tv_components_label(object),
     rho_trajectory = rho_df,
-    rho_summary = data.frame(
-      statistic = c("start", "end", "delta", "min", "max", "mean"),
-      value = c(
-        rho_df$mean[1],
-        rho_df$mean[nrow(rho_df)],
-        rho_df$mean[nrow(rho_df)] - rho_df$mean[1],
-        min(rho_df$mean),
-        max(rho_df$mean),
-        mean(rho_df$mean)
-      )
-    ),
+    rho_summary = .rho_trajectory_stats(rho_df),
     phi_summary = if (isTRUE(object$tv_phi)) {
       .tv_trajectory_summary_block(phi_trajectory(object, probs = probs), "coefficient")
     } else {
@@ -216,10 +194,7 @@ print.dcvar_sem_summary <- function(x, ...) {
     print(x$var_params$rho[, c("variable", "mean", "q2.5", "q97.5")], row.names = FALSE)
   }
 
-  cat("\nDiagnostics:\n")
-  cat(sprintf("  Divergences: %d\n", x$diagnostics$n_divergent))
-  cat(sprintf("  Max Rhat: %.3f\n", x$diagnostics$max_rhat))
-  cat(sprintf("  Min ESS bulk: %.0f\n", x$diagnostics$min_ess_bulk))
+  .print_diagnostics_summary(x$diagnostics)
 
   invisible(x)
 }
@@ -266,10 +241,7 @@ print.dcvar_sem_tv_summary <- function(x, ...) {
     print(x$var_params$sigma_omega[, c("variable", "mean", "q2.5", "q97.5")], row.names = FALSE)
   }
 
-  cat("\nDiagnostics:\n")
-  cat(sprintf("  Divergences: %d\n", x$diagnostics$n_divergent))
-  cat(sprintf("  Max Rhat: %.3f\n", x$diagnostics$max_rhat))
-  cat(sprintf("  Min ESS bulk: %.0f\n", x$diagnostics$min_ess_bulk))
+  .print_diagnostics_summary(x$diagnostics)
 
   invisible(x)
 }
@@ -280,7 +252,7 @@ print.dcvar_sem_tv_summary <- function(x, ...) {
 #' @return A named list of posterior means.
 #' @export
 coef.dcvar_sem_fit <- function(object, ...) {
-  summ <- .fit_summary(object$fit, backend = object$backend)
+  summ <- .fit_means(object$fit, backend = object$backend)
   result <- list(
     mu = .extract_required_coef(summ, "^mu\\[", "mu", "coef.dcvar_sem_fit()"),
     Phi = .extract_required_coef(summ, "^Phi\\[", "Phi", "coef.dcvar_sem_fit()"),
@@ -301,9 +273,11 @@ coef.dcvar_sem_fit <- function(object, ...) {
 }
 
 
+#' @describeIn dcvar_sem_fit-methods Extract posterior means of TV SEM
+#'   latent baselines and random-walk innovation SDs.
 #' @export
 coef.dcvar_sem_tv_fit <- function(object, ...) {
-  summ <- .fit_summary(object$fit, backend = object$backend)
+  summ <- .fit_means(object$fit, backend = object$backend)
   margins_vec <- rep(object$margins %||% "normal", length.out = 2L)
   result <- list(
     mu = .extract_required_coef(summ, "^mu\\[", "mu", "coef.dcvar_sem_tv_fit()"),
@@ -333,7 +307,7 @@ coef.dcvar_sem_tv_fit <- function(object, ...) {
 plot.dcvar_sem_fit <- function(x,
                                 type = c("latent_states", "rho", "diagnostics"),
                                 ...) {
-  type <- match.arg(type)
+  type <- arg_match(type)
   if (identical(type, "latent_states") && identical(x$method %||% "indicator", "naive")) {
     cli_abort("Latent-state plots are not available for naive SEM fits because no latent measurement model is estimated.")
   }

@@ -2,14 +2,17 @@
 % Please edit documentation in R/as-data-frame.R
 \name{as.data.frame.dcvar_model_fit}
 \alias{as.data.frame.dcvar_model_fit}
+\alias{as.data.frame.dcvar_causal_sem_fit}
 \title{Convert a dcvar fit summary to a data frame}
 \usage{
 \method{as.data.frame}{dcvar_model_fit}(x, row.names = NULL, optional = FALSE, ...)
+
+\method{as.data.frame}{dcvar_causal_sem_fit}(x, row.names = NULL, optional = FALSE, ...)
 }
 \arguments{
 \item{x}{A fitted dcvar model object (any subclass of \code{dcvar_model_fit}:
 \code{dcvar_fit}, \code{dcvar_constant_fit}, \code{dcvar_hmm_fit}, \code{dcvar_covariate_fit},
-\code{dcvar_sem_fit}, or \code{dcvar_multilevel_fit}).}
+\code{dcvar_sem_fit}, \code{dcvar_multilevel_fit}, or \code{dcvar_causal_sem_fit}).}
 
 \item{row.names}{Ignored.}
 

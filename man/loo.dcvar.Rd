@@ -8,6 +8,7 @@
 \alias{loo.dcvar_constant_fit}
 \alias{loo.dcvar_multilevel_fit}
 \alias{loo.dcvar_sem_fit}
+\alias{loo.dcvar_causal_sem_fit}
 \title{Compute LOO-CV for a fitted model}
 \usage{
 \method{loo}{dcvar_fit}(x, ...)
@@ -21,6 +22,8 @@
 \method{loo}{dcvar_multilevel_fit}(x, ...)
 
 \method{loo}{dcvar_sem_fit}(x, ...)
+
+\method{loo}{dcvar_causal_sem_fit}(x, ...)
 }
 \arguments{
 \item{x}{A fitted model object.}

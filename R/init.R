@@ -154,7 +154,8 @@
 #' Generate default HMM initialization values
 #' @noRd
 .init_hmm_params <- function(D, K, margins = "normal") {
-  c(.init_var_params(D, margins), .init_hmm_core(K))
+  hmm_core <- .init_hmm_core(K)
+  c(.init_var_params(D, margins), hmm_core)
 }
 
 

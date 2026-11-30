@@ -5,7 +5,6 @@
 <!-- badges: start -->
 [![R-CMD-check](https://github.com/benlug/dcvar/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/benlug/dcvar/actions/workflows/R-CMD-check.yaml)
 [![CRAN status](https://www.r-pkg.org/badges/version/dcvar)](https://CRAN.R-project.org/package=dcvar)
-[![CRAN downloads](https://cranlogs.r-pkg.org/badges/grand-total/dcvar)](https://CRAN.R-project.org/package=dcvar)
 [![CRAN monthly downloads](https://cranlogs.r-pkg.org/badges/dcvar)](https://CRAN.R-project.org/package=dcvar)
 [![Lifecycle: experimental](https://img.shields.io/badge/lifecycle-experimental-orange.svg)](https://lifecycle.r-lib.org/articles/stages.html#experimental)
 [![License: GPL v3+](https://img.shields.io/badge/License-GPL%20v3%2B-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.en.html)

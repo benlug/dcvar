@@ -128,6 +128,9 @@ reference:
   - title: Utilities
     contents:
       - dcvar_stan_path
+      - dcvar_compile
+      - dcvar_cache_dir
+      - dcvar_clear_cache
 
 articles:
   - title: Articles

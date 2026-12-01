@@ -7,6 +7,7 @@
 # ============================================================================
 
 .rstan_model_cache <- new.env(parent = emptyenv())
+.compile_cache_state <- new.env(parent = emptyenv())
 
 
 #' Evaluate an expression without mutating the caller's global RNG state
@@ -121,7 +122,167 @@
 }
 
 
-# -- Model compilation --------------------------------------------------------
+# -- Model compilation & cache helpers ----------------------------------------
+
+#' Default session-scoped cache directory (CRAN-compliant tempdir default)
+#' @noRd
+.default_cache_dir <- function() {
+  file.path(tempdir(), "dcvar-cache")
+}
+
+#' Validate a cache directory path argument
+#' @noRd
+.validate_cache_dir_arg <- function(cache_dir, arg_name = "cache_dir",
+                                    call = caller_env()) {
+  if (!is.character(cache_dir) || length(cache_dir) != 1L ||
+      is.na(cache_dir) || !nzchar(trimws(cache_dir))) {
+    cli_abort(
+      "{.arg {arg_name}} must be a single non-empty character string.",
+      call = call
+    )
+  }
+  if (file.exists(cache_dir) && !dir.exists(cache_dir)) {
+    cli_abort(
+      "{.arg {arg_name}} points to an existing file, not a directory: {.file {cache_dir}}.",
+      call = call
+    )
+  }
+  invisible(cache_dir)
+}
+
+#' Normalize a cache directory path stably before or after directory creation
+#' @noRd
+.normalize_cache_path <- function(path) {
+  path <- path.expand(path)
+  if (dir.exists(path) || file.exists(path)) {
+    norm <- normalizePath(path, winslash = "/", mustWork = FALSE)
+    if (nchar(norm) > 1L && !grepl("^[A-Za-z]:/$", norm)) {
+      norm <- sub("/+$", "", norm)
+    }
+    return(norm)
+  }
+
+  parts <- character()
+  curr <- sub("[/\\\\]+$", "", path)
+  while (nzchar(curr) && !dir.exists(curr) && !file.exists(curr)) {
+    parent <- dirname(curr)
+    if (identical(parent, curr)) {
+      break
+    }
+    parts <- c(basename(curr), parts)
+    curr <- parent
+  }
+
+  base <- if (nzchar(curr)) {
+    normalizePath(curr, winslash = "/", mustWork = FALSE)
+  } else {
+    curr
+  }
+  base <- sub("/+$", "", base)
+  if (length(parts) == 0L) {
+    return(if (nzchar(base)) base else "/")
+  }
+  paste(c(base, parts), collapse = "/")
+}
+
+#' Extract R major.minor ABI version string (e.g. "4.5")
+#' @noRd
+.r_minor_version <- function(major = R.version$major, minor = R.version$minor) {
+  minor_first <- strsplit(as.character(minor), "\\.")[[1L]][1L]
+  paste0(major, ".", minor_first)
+}
+
+#' Safe packageVersion lookup as character string
+#' @noRd
+.pkg_version_string <- function(pkg) {
+  tryCatch(as.character(utils::packageVersion(pkg)), error = \(e) "unknown")
+}
+
+#' Build a collision-proof, ABI-safe rstan cache key
+#' @noRd
+.rstan_cache_key <- function(stan_hash,
+                             platform = R.version$platform,
+                             r_version = .r_minor_version(),
+                             rstan_version = .pkg_version_string("rstan"),
+                             stanheaders_version = .pkg_version_string("StanHeaders"),
+                             rcppeigen_version = .pkg_version_string("RcppEigen"),
+                             rcpp_version = .pkg_version_string("Rcpp"),
+                             rcppparallel_version = .pkg_version_string("RcppParallel"),
+                             bh_version = .pkg_version_string("BH")) {
+  hash(c(
+    paste0("stan_hash:", stan_hash),
+    paste0("platform:", platform),
+    paste0("r_version:", r_version),
+    paste0("rstan:", rstan_version),
+    paste0("stanheaders:", stanheaders_version),
+    paste0("rcppeigen:", rcppeigen_version),
+    paste0("rcpp:", rcpp_version),
+    paste0("rcppparallel:", rcppparallel_version),
+    paste0("bh:", bh_version)
+  ))
+}
+
+#' Build the disk cache `.rds` path for a compiled rstan model
+#' @noRd
+.rstan_cache_path <- function(cache_dir, cache_key) {
+  file.path(cache_dir, paste0(cache_key, "_rstan.rds"))
+}
+
+#' Build the L1 in-memory cache key for a compiled rstan model
+#' @noRd
+.rstan_mem_key <- function(cache_dir, cache_key) {
+  paste0("rstan_", cache_key, "_", hash(.normalize_cache_path(cache_dir)))
+}
+
+#' Build the disk cache executable basename for cmdstanr
+#' @noRd
+.cmdstanr_cache_key <- function(stan_hash) {
+  cmdstan_ver <- tryCatch(
+    gsub("[^A-Za-z0-9._-]", "_", as.character(cmdstanr::cmdstan_version())),
+    error = \(e) "unknown"
+  )
+  paste0(stan_hash, "_cmdstanr_", cmdstan_ver)
+}
+
+#' Identify dcvar-created compilation cache artifacts by filename
+#' @noRd
+.is_dcvar_cache_file <- function(paths) {
+  if (length(paths) == 0L) {
+    return(logical(0))
+  }
+  nms <- basename(paths)
+  pattern <- "^[0-9a-f]{32}_(rstan\\.rds|cmdstanr_[A-Za-z0-9._-]+(\\.exe)?|[A-Za-z0-9]+\\.tmp)$"
+  grepl(pattern, nms) & !dir.exists(paths)
+}
+
+#' Check whether a Stan source file already has a cache entry
+#' @noRd
+.is_stan_file_cached <- function(stan_file, backend, cache_dir,
+                                 call = caller_env()) {
+  cache_dir <- .normalize_cache_path(cache_dir)
+  include_path <- .stan_include_paths(
+    stan_file,
+    system.file("stan", package = "dcvar", mustWork = TRUE)
+  )
+  stan_hash <- .stan_cache_fingerprint(stan_file, include_path, call = call)
+
+  switch(backend,
+    rstan = {
+      cache_key <- .rstan_cache_key(stan_hash)
+      mem_key <- .rstan_mem_key(cache_dir, cache_key)
+      rds_file <- .rstan_cache_path(cache_dir, cache_key)
+      exists(mem_key, envir = .rstan_model_cache, inherits = FALSE) ||
+        file.exists(rds_file)
+    },
+    cmdstanr = {
+      cache_key <- .cmdstanr_cache_key(stan_hash)
+      exe_file <- .compiled_exe_path(cache_dir, cache_key)
+      file.exists(exe_file) &&
+        (!file.exists(stan_file) || isTRUE(file.mtime(exe_file) >= file.mtime(stan_file)))
+    },
+    FALSE
+  )
+}
 
 #' Build a platform-appropriate cached executable path
 #'
@@ -149,7 +310,7 @@
 #' @noRd
 .compile_model_backend <- function(stan_file,
                                    backend,
-                                   cache_dir = getOption("dcvar.cache_dir", file.path(tempdir(), "dcvar-cache")),
+                                   cache_dir = getOption("dcvar.cache_dir", .default_cache_dir()),
                                    force_recompile = FALSE,
                                    quiet = FALSE,
                                    call = caller_env()) {
@@ -157,6 +318,8 @@
       !file.exists(stan_file)) {
     cli_abort("Stan source file {.file {stan_file}} does not exist.", call = call)
   }
+  .validate_cache_dir_arg(cache_dir, arg_name = "cache_dir", call = call)
+  cache_dir <- .normalize_cache_path(cache_dir)
 
   include_path <- .stan_include_paths(
     stan_file,
@@ -165,7 +328,7 @@
   stan_hash <- .stan_cache_fingerprint(stan_file, include_path, call = call)
 
   switch(backend,
-    rstan = .compile_rstan(stan_file, include_path, stan_hash,
+    rstan = .compile_rstan(stan_file, include_path, cache_dir, stan_hash,
                            force_recompile, quiet),
     cmdstanr = .compile_cmdstanr(stan_file, include_path, cache_dir, stan_hash,
                                  force_recompile, quiet, call = call)
@@ -242,9 +405,10 @@
     }
 
     visited <<- c(visited, file_path)
-    fingerprint <<- c(fingerprint, unname(tools::md5sum(file_path)))
+    fingerprint <<- c(fingerprint, paste0("md5:", unname(tools::md5sum(file_path))))
 
     for (include_name in .stan_direct_includes(file_path)) {
+      fingerprint <<- c(fingerprint, paste0("include:", include_name))
       resolved <- .stan_resolve_include(include_name, dirname(file_path), include_path)
       if (is.na(resolved)) {
         cli_abort(c(
@@ -260,35 +424,108 @@
 
   add_file(stan_file)
 
-  hash(c(
-    paste0("include_paths:", paste(include_path, collapse = "|")),
-    fingerprint
-  ))
+  hash(fingerprint)
 }
 
 
+#' Invoke rstan::stan_model (internal seam for testing)
 #' @noRd
-.compile_rstan <- function(stan_file, include_path, stan_hash,
-                           force_recompile, quiet) {
-  cache_key <- paste0("rstan_", stan_hash)
+.invoke_rstan_stan_model <- function(stan_file, include_path) {
+  rstan::stan_model(
+    file = stan_file,
+    isystem = include_path,
+    auto_write = FALSE,
+    verbose = FALSE
+  )
+}
 
-  if (!force_recompile && exists(cache_key, envir = .rstan_model_cache, inherits = FALSE)) {
-    return(get(cache_key, envir = .rstan_model_cache, inherits = FALSE))
+#' Save a compiled rstan model to disk atomically (best-effort)
+#' @noRd
+.save_rstan_cache_atomic <- function(model, cache_dir, cache_key, rds_file) {
+  tmp_file <- NULL
+  on.exit({
+    if (!is.null(tmp_file) && file.exists(tmp_file)) {
+      tryCatch(unlink(tmp_file), error = \(e) NULL)
+    }
+  }, add = TRUE)
+
+  tryCatch({
+    if (!dir.exists(cache_dir)) {
+      dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
+    }
+    tmp_file <- tempfile(
+      pattern = paste0(cache_key, "_"),
+      tmpdir = cache_dir,
+      fileext = ".tmp"
+    )
+    suppressWarnings(saveRDS(model, file = tmp_file))
+    suppressWarnings(file.rename(tmp_file, rds_file))
+  }, error = \(e) FALSE)
+}
+
+#' @noRd
+.compile_rstan <- function(stan_file, include_path, cache_dir, stan_hash,
+                           force_recompile, quiet) {
+  cache_key <- .rstan_cache_key(stan_hash)
+  mem_key <- .rstan_mem_key(cache_dir, cache_key)
+  rds_file <- .rstan_cache_path(cache_dir, cache_key)
+
+  if (!force_recompile && exists(mem_key, envir = .rstan_model_cache, inherits = FALSE)) {
+    cached_mem <- get(mem_key, envir = .rstan_model_cache, inherits = FALSE)
+    if (!file.exists(rds_file)) {
+      .save_rstan_cache_atomic(cached_mem, cache_dir, cache_key, rds_file)
+    }
+    .compile_cache_state$last_hit <- TRUE
+    return(cached_mem)
   }
 
-  compile_call <- function() {
-    rstan::stan_model(
-      file = stan_file,
-      isystem = include_path,
-      auto_write = FALSE,
-      verbose = FALSE
+  if (!force_recompile && file.exists(rds_file)) {
+    cached_model <- tryCatch(
+      suppressWarnings(readRDS(rds_file)),
+      error = \(e) NULL
     )
+    if (inherits(cached_model, "stanmodel")) {
+      dso_ok <- if (isS4(cached_model)) {
+        tryCatch({
+          suppressWarnings(cached_model@mk_cppmodule(cached_model))
+          TRUE
+        }, error = function(e) FALSE)
+      } else {
+        TRUE
+      }
+      if (dso_ok) {
+        assign(mem_key, cached_model, envir = .rstan_model_cache)
+        .compile_cache_state$last_hit <- TRUE
+        return(cached_model)
+      }
+    }
+    tryCatch(unlink(rds_file), error = \(e) NULL)
+  }
+
+  .compile_cache_state$last_hit <- FALSE
+  compile_call <- function() {
+    .invoke_rstan_stan_model(stan_file, include_path)
   }
   model <- if (isTRUE(quiet)) suppressMessages(compile_call()) else compile_call()
 
-  assign(cache_key, model, envir = .rstan_model_cache)
+  assign(mem_key, model, envir = .rstan_model_cache)
+  .save_rstan_cache_atomic(model, cache_dir, cache_key, rds_file)
 
   model
+}
+
+
+#' Invoke cmdstanr::cmdstan_model (internal seam for testing)
+#' @noRd
+.invoke_cmdstanr_model <- function(stan_file, exe_file, include_path,
+                                   force_recompile, quiet) {
+  cmdstanr::cmdstan_model(
+    stan_file = stan_file,
+    exe_file = exe_file,
+    include_paths = include_path,
+    force_recompile = force_recompile,
+    quiet = quiet
+  )
 }
 
 
@@ -301,17 +538,16 @@
     dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
   }
 
-  cmdstan_ver <- tryCatch(
-    gsub("[^A-Za-z0-9._-]", "_", as.character(cmdstanr::cmdstan_version())),
-    error = \(e) "unknown"
-  )
-  cache_key <- paste0(stan_hash, "_cmdstanr_", cmdstan_ver)
+  cache_key <- .cmdstanr_cache_key(stan_hash)
   exe_file <- .compiled_exe_path(cache_dir, cache_key)
+  .compile_cache_state$last_hit <- !force_recompile &&
+    file.exists(exe_file) &&
+    (!file.exists(stan_file) || isTRUE(file.mtime(exe_file) >= file.mtime(stan_file)))
 
-  cmdstanr::cmdstan_model(
+  .invoke_cmdstanr_model(
     stan_file = stan_file,
     exe_file = exe_file,
-    include_paths = include_path,
+    include_path = include_path,
     force_recompile = force_recompile,
     quiet = quiet
   )

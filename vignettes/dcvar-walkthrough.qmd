@@ -686,6 +686,7 @@ prior hyperparameters.
 
 ```{r}
 #| label: data-prep
+#| eval: true
 # DC-VAR data
 d_dc <- prepare_dcvar_data(sim_norm$Y_df, vars = c("y1", "y2"))
 str(d_dc, max.level = 1)
@@ -781,6 +782,7 @@ aggregate_metrics(metrics_list)
 
 ```{r}
 #| label: utilities
+#| eval: true
 # Bundled Stan source files for supported model variants
 data.frame(
   model = c("dcvar", "constant", "hmm", "dcvar", "constant", "hmm", "multilevel", "sem"),
@@ -802,6 +804,7 @@ data.frame(
 
 ```{r}
 #| label: session-info
+#| eval: true
 #| cache: false
 sessionInfo()
 ```

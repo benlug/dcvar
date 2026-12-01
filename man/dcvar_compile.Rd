@@ -5,7 +5,7 @@
 \title{Precompile bundled Stan models into the cache}
 \usage{
 dcvar_compile(
-  models = c("dcvar_dynamic", "constant", "hmm", "multilevel", "sem"),
+  models = c("dcvar", "dcvar_dynamic", "constant", "hmm", "multilevel", "sem"),
   margins = "normal",
   copula = "gaussian",
   backend = getOption("dcvar.backend", "auto"),
@@ -21,7 +21,7 @@ model supported by \code{\link[=dcvar_stan_path]{dcvar_stan_path()}}, causal SEM
 \code{"latent_mediator_baseline"}), or \code{"all"} to expand to the core copula VAR
 models (\code{"dcvar"}, \code{"dcvar_dynamic"}, \code{"constant"}, \code{"hmm"},
 \code{"hmm_switching"}, \code{"multilevel"}, \code{"sem"}). Default:
-\code{c("dcvar_dynamic", "constant", "hmm", "multilevel", "sem")}.}
+\code{c("dcvar", "dcvar_dynamic", "constant", "hmm", "multilevel", "sem")}.}
 
 \item{margins}{Character vector of length 1 or 2 specifying marginal
 families (\code{"normal"}, \code{"exponential"}, \code{"skew_normal"}, \code{"gamma"}).

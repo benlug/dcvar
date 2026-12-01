@@ -50,9 +50,23 @@ test_that("dcvar_cache_dir() defaults to session tempdir without touching R_user
   options(dcvar.cache_dir = NULL)
 
   active <- dcvar_cache_dir()
-  expect_equal(active, file.path(tempdir(), "dcvar-cache"))
+  expect_equal(active, .normalize_cache_path(file.path(tempdir(), "dcvar-cache")))
   expect_null(getOption("dcvar.cache_dir"))
   expect_false(dir.exists(fake_user_root))
+
+  # Un-normalized options(dcvar.cache_dir = ...) are returned normalized
+  rel_work <- tempfile("dcvar-rel-opt-")
+  dir.create(rel_work)
+  old_wd <- getwd()
+  setwd(rel_work)
+  on.exit({
+    setwd(old_wd)
+    unlink(rel_work, recursive = TRUE)
+  }, add = TRUE)
+  options(dcvar.cache_dir = "rel-sub-cache/")
+  norm_active <- dcvar_cache_dir()
+  expect_equal(norm_active, .normalize_cache_path(file.path(rel_work, "rel-sub-cache")))
+  expect_false(grepl("/$", norm_active))
 })
 
 test_that("dcvar_cache_dir() configures custom and persistent directories", {
@@ -127,7 +141,11 @@ test_that(".rstan_cache_key() incorporates Stan hash and all ABI dimensions", {
     platform = "x86_64-pc-linux-gnu",
     r_version = "4.5",
     rstan_version = "2.32.7",
-    stanheaders_version = "2.32.10"
+    stanheaders_version = "2.32.10",
+    rcppeigen_version = "0.3.4.0.2",
+    rcpp_version = "1.1.1",
+    rcppparallel_version = "5.1.10",
+    bh_version = "1.87.0.1"
   )
   expect_match(base_key, "^[0-9a-f]{32}$")
 
@@ -139,34 +157,70 @@ test_that(".rstan_cache_key() incorporates Stan hash and all ABI dimensions", {
       platform = "x86_64-pc-linux-gnu",
       r_version = "4.5",
       rstan_version = "2.32.7",
-      stanheaders_version = "2.32.10"
+      stanheaders_version = "2.32.10",
+      rcppeigen_version = "0.3.4.0.2",
+      rcpp_version = "1.1.1",
+      rcppparallel_version = "5.1.10",
+      bh_version = "1.87.0.1"
     )
   )
 
   # Changing any single dimension produces a distinct key
-  expect_false(identical(
-    base_key,
-    .rstan_cache_key("fedcba9876543210fedcba9876543210", "x86_64-pc-linux-gnu", "4.5", "2.32.7", "2.32.10")
-  ))
-  expect_false(identical(
-    base_key,
-    .rstan_cache_key("0123456789abcdef0123456789abcdef", "aarch64-apple-darwin20", "4.5", "2.32.7", "2.32.10")
-  ))
-  expect_false(identical(
-    base_key,
-    .rstan_cache_key("0123456789abcdef0123456789abcdef", "x86_64-pc-linux-gnu", "4.4", "2.32.7", "2.32.10")
-  ))
-  expect_false(identical(
-    base_key,
-    .rstan_cache_key("0123456789abcdef0123456789abcdef", "x86_64-pc-linux-gnu", "4.5", "2.32.6", "2.32.10")
-  ))
-  expect_false(identical(
-    base_key,
-    .rstan_cache_key("0123456789abcdef0123456789abcdef", "x86_64-pc-linux-gnu", "4.5", "2.32.7", "2.32.9")
-  ))
+  base_args <- list(
+    stan_hash = "0123456789abcdef0123456789abcdef",
+    platform = "x86_64-pc-linux-gnu",
+    r_version = "4.5",
+    rstan_version = "2.32.7",
+    stanheaders_version = "2.32.10",
+    rcppeigen_version = "0.3.4.0.2",
+    rcpp_version = "1.1.1",
+    rcppparallel_version = "5.1.10",
+    bh_version = "1.87.0.1"
+  )
+  mutations <- list(
+    stan_hash = "fedcba9876543210fedcba9876543210",
+    platform = "aarch64-apple-darwin20",
+    r_version = "4.4",
+    rstan_version = "2.32.6",
+    stanheaders_version = "2.32.9",
+    rcppeigen_version = "0.3.3.9.4",
+    rcpp_version = "1.0.14",
+    rcppparallel_version = "5.1.9",
+    bh_version = "1.84.0.0"
+  )
+  for (dim_name in names(mutations)) {
+    mut_args <- base_args
+    mut_args[[dim_name]] <- mutations[[dim_name]]
+    expect_false(
+      identical(base_key, do.call(.rstan_cache_key, mut_args)),
+      info = paste("dimension:", dim_name)
+    )
+  }
 
   rds_path <- .rstan_cache_path("/tmp/cache", base_key)
   expect_equal(basename(rds_path), paste0(base_key, "_rstan.rds"))
+})
+
+test_that(".stan_cache_fingerprint() is invariant to library relocation when content matches", {
+  lib_v1 <- tempfile("stan-lib-v1-")
+  lib_v2 <- tempfile("stan-lib-v2-")
+  dir.create(file.path(lib_v1, "functions"), recursive = TRUE)
+  dir.create(file.path(lib_v2, "functions"), recursive = TRUE)
+  on.exit(unlink(c(lib_v1, lib_v2), recursive = TRUE), add = TRUE)
+
+  for (lib_dir in c(lib_v1, lib_v2)) {
+    writeLines("#include functions/shared.stan\nmodel {}", file.path(lib_dir, "model.stan"))
+    writeLines("functions { real helper() { return 1.0; } }", file.path(lib_dir, "functions", "shared.stan"))
+  }
+
+  fp_v1 <- .stan_cache_fingerprint(file.path(lib_v1, "model.stan"), lib_v1)
+  fp_v2 <- .stan_cache_fingerprint(file.path(lib_v2, "model.stan"), lib_v2)
+  expect_equal(fp_v1, fp_v2)
+
+  # Changing an included file's content still invalidates the fingerprint
+  writeLines("functions { real helper() { return 2.0; } }", file.path(lib_v2, "functions", "shared.stan"))
+  fp_v2_changed <- .stan_cache_fingerprint(file.path(lib_v2, "model.stan"), lib_v2)
+  expect_false(identical(fp_v1, fp_v2_changed))
 })
 
 
@@ -231,6 +285,54 @@ test_that(".compile_model_backend() uses L1 memory cache, L2 disk cache, and for
   m5 <- .compile_model_backend(stan_file, backend = "rstan", cache_dir = tmp_cache, quiet = TRUE)
   expect_equal(compile_calls, 2L)
   expect_equal(m5$mock_tag, "compile-2")
+
+  # 5. Self-heal L2 disk .rds on L1 memory hit when disk .rds was cleared with memory = FALSE
+  dcvar_clear_cache(tmp_cache, memory = FALSE)
+  expect_length(list.files(tmp_cache, pattern = "_rstan\\.rds$"), 0L)
+  m6 <- .compile_model_backend(stan_file, backend = "rstan", cache_dir = tmp_cache, quiet = TRUE)
+  expect_equal(compile_calls, 2L)
+  expect_equal(m6$mock_tag, "compile-2")
+  expect_true(.compile_cache_state$last_hit)
+  expect_length(list.files(tmp_cache, pattern = "_rstan\\.rds$"), 1L)
+})
+
+test_that(".compile_model_backend() normalizes relative and ~-prefixed cache_dir before dispatch", {
+  restore <- .snapshot_cache_env()
+  on.exit(restore(), add = TRUE)
+
+  work_dir <- tempfile("dcvar-norm-dispatch-")
+  dir.create(work_dir)
+  stan_file <- file.path(work_dir, "mini.stan")
+  writeLines("parameters { real y; } model { y ~ std_normal(); }", stan_file)
+  old_wd <- getwd()
+  setwd(work_dir)
+  on.exit({
+    setwd(old_wd)
+    unlink(work_dir, recursive = TRUE)
+  }, add = TRUE)
+
+  seen_exe <- NULL
+  testthat::local_mocked_bindings(
+    .resolve_backend = function(backend, ...) backend,
+    .invoke_rstan_stan_model = function(stan_file, include_path) {
+      .make_mock_stanmodel("rel-ok")
+    },
+    .invoke_cmdstanr_model = function(stan_file, exe_file, include_path, force_recompile, quiet) {
+      seen_exe <<- exe_file
+      structure(list(exe = exe_file), class = "CmdStanModel")
+    }
+  )
+
+  # Relative cache_dir with rstan normalizes before L1/L2 lookup
+  .compile_model_backend(stan_file, backend = "rstan", cache_dir = "rel-cache/", quiet = TRUE)
+  abs_rel_cache <- .normalize_cache_path(file.path(work_dir, "rel-cache"))
+  expect_true(.is_stan_file_cached(stan_file, "rstan", "rel-cache"))
+  expect_true(.is_stan_file_cached(stan_file, "rstan", abs_rel_cache))
+
+  # Relative and ~-prefixed cache_dir with cmdstanr pass fully expanded absolute exe_file
+  .compile_model_backend(stan_file, backend = "cmdstanr", cache_dir = "rel-cmd-cache", quiet = TRUE)
+  expect_equal(dirname(seen_exe), .normalize_cache_path(file.path(work_dir, "rel-cmd-cache")))
+  expect_false(grepl("^~", seen_exe))
 })
 
 test_that(".compile_rstan() recovers cleanly from corrupted or invalid .rds files", {
@@ -275,6 +377,19 @@ test_that(".compile_rstan() recovers cleanly from corrupted or invalid .rds file
   expect_equal(m_wrong_class$mock_tag, "recovered-2")
   expect_false(.compile_cache_state$last_hit)
   expect_s3_class(readRDS(rds_file), "stanmodel")
+
+  # Case C: genuine S4 stanmodel whose embedded DSO / @mk_cppmodule fails to load
+  rm(list = ls(envir = .rstan_model_cache, all.names = TRUE), envir = .rstan_model_cache)
+  broken_s4 <- new("stanmodel", mk_cppmodule = function(object) stop("broken DSO module"))
+  expect_true(isS4(broken_s4) && inherits(broken_s4, "stanmodel"))
+  saveRDS(broken_s4, rds_file)
+
+  expect_no_warning(
+    m_broken_dso <- .compile_model_backend(stan_file, backend = "rstan", cache_dir = tmp_cache, quiet = TRUE)
+  )
+  expect_equal(compile_calls, 3L)
+  expect_equal(m_broken_dso$mock_tag, "recovered-3")
+  expect_false(.compile_cache_state$last_hit)
 })
 
 test_that(".compile_rstan() succeeds even when disk cache write fails (read-only cache_dir)", {
@@ -350,25 +465,30 @@ test_that("dcvar_compile() precompiles default, 'all', and causal SEM models", {
 
   expect_s3_class(res1, "data.frame")
   expect_named(res1, c("model", "backend", "stan_file", "cache_dir", "elapsed_sec", "cached"))
-  expect_equal(res1$model, c("dcvar_dynamic", "constant", "hmm", "multilevel", "sem"))
-  expect_equal(res1$backend, rep("rstan", 5L))
+  default_expected <- c("dcvar", "dcvar_dynamic", "constant", "hmm", "multilevel", "sem")
+  expect_equal(res1$model, default_expected)
+  expect_equal(res1$backend, rep("rstan", length(default_expected)))
   expect_true(all(file.exists(res1$stan_file)))
   expect_true(all(res1$elapsed_sec >= 0))
-  expect_equal(res1$cached, rep(FALSE, 5L))
-  expect_equal(compile_calls, 5L)
+  # Merge-order safe: if two default model names resolve to the same .stan file,
+  # the second hits L1 cache without compiling a duplicate translation unit.
+  expect_equal(res1$cached, duplicated(res1$stan_file))
+  n_default_unique <- length(unique(res1$stan_file))
+  expect_equal(compile_calls, n_default_unique)
 
-  # Second call reports cached = TRUE for all 5 models without recompiling
+  # Second call reports cached = TRUE for all default models without recompiling
   res2 <- dcvar_compile(backend = "rstan", cache_dir = tmp_cache, quiet = TRUE)
-  expect_equal(res2$cached, rep(TRUE, 5L))
-  expect_equal(compile_calls, 5L)
+  expect_equal(res2$cached, rep(TRUE, length(default_expected)))
+  expect_equal(compile_calls, n_default_unique)
 
   # Clearing L1 only still reports cached = TRUE via L2 disk hit
   rm(list = ls(envir = .rstan_model_cache, all.names = TRUE), envir = .rstan_model_cache)
   res3 <- dcvar_compile("constant", backend = "rstan", cache_dir = tmp_cache, quiet = TRUE)
   expect_equal(res3$cached, TRUE)
-  expect_equal(compile_calls, 5L)
+  expect_equal(compile_calls, n_default_unique)
 
   # "all" + causal SEM models + deduplication; already-cached subset stays cached = TRUE
+  already_cached_files <- unique(res1$stan_file)
   res_all <- dcvar_compile(
     models = c("all", "constant", "latent_covariate", "latent_mediator_baseline"),
     backend = "rstan",
@@ -380,21 +500,49 @@ test_that("dcvar_compile() precompiles default, 'all', and causal SEM models", {
     c("dcvar", "dcvar_dynamic", "constant", "hmm", "hmm_switching",
       "multilevel", "sem", "latent_covariate", "latent_mediator_baseline")
   )
-  expect_equal(
-    res_all$cached[res_all$model %in% c("dcvar_dynamic", "constant", "hmm", "multilevel", "sem")],
-    rep(TRUE, 5L)
-  )
-  expect_equal(
-    res_all$cached[res_all$model %in% c("dcvar", "hmm_switching", "latent_covariate", "latent_mediator_baseline")],
-    rep(FALSE, 4L)
-  )
-  expect_equal(compile_calls, 9L)
+  expected_all_cached <- res_all$stan_file %in% already_cached_files | duplicated(res_all$stan_file)
+  expect_equal(res_all$cached, expected_all_cached)
+  expect_equal(compile_calls, length(unique(c(already_cached_files, res_all$stan_file))))
 
   # quiet = FALSE emits informative progress messages
   expect_message(
     dcvar_compile("constant", backend = "rstan", cache_dir = tmp_cache, quiet = FALSE),
     "Stan cache ready"
   )
+})
+
+test_that("dcvar_compile() deduplicates compilation when multiple models alias one .stan file", {
+  restore <- .snapshot_cache_env()
+  on.exit(restore(), add = TRUE)
+
+  tmp_cache <- tempfile("dcvar-alias-compile-")
+  on.exit(unlink(tmp_cache, recursive = TRUE), add = TRUE)
+
+  shared_stan <- dcvar_stan_path("dcvar_dynamic")
+  compile_calls <- 0L
+  testthat::local_mocked_bindings(
+    .resolve_compile_stan_path = function(model, ...) shared_stan,
+    .invoke_rstan_stan_model = function(stan_file, include_path) {
+      compile_calls <<- compile_calls + 1L
+      .make_mock_stanmodel(paste0("alias-", compile_calls))
+    }
+  )
+
+  res_cold <- dcvar_compile(c("dcvar", "dcvar_dynamic"), backend = "rstan", cache_dir = tmp_cache, quiet = TRUE)
+  expect_equal(res_cold$model, c("dcvar", "dcvar_dynamic"))
+  expect_equal(res_cold$cached, c(FALSE, TRUE))
+  expect_equal(compile_calls, 1L)
+
+  # Even with force_recompile = TRUE, the shared .stan file is compiled only once per call
+  res_forced <- dcvar_compile(
+    c("dcvar", "dcvar_dynamic"),
+    backend = "rstan",
+    cache_dir = tmp_cache,
+    force_recompile = TRUE,
+    quiet = TRUE
+  )
+  expect_equal(res_forced$cached, c(FALSE, TRUE))
+  expect_equal(compile_calls, 2L)
 })
 
 test_that("dcvar_compile() supports cmdstanr cache tracking and validates inputs", {

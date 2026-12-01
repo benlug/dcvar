@@ -275,7 +275,7 @@ dcvar_cache_dir <- function(path = NULL, persist = FALSE) {
   if (is.null(path) && !persist) {
     active <- getOption("dcvar.cache_dir", .default_cache_dir())
     .validate_cache_dir_arg(active, arg_name = "dcvar.cache_dir")
-    return(active)
+    return(.normalize_cache_path(active))
   }
 
   if (!is.null(path)) {
@@ -311,7 +311,7 @@ dcvar_cache_dir <- function(path = NULL, persist = FALSE) {
 #'   `"latent_mediator_baseline"`), or `"all"` to expand to the core copula VAR
 #'   models (`"dcvar"`, `"dcvar_dynamic"`, `"constant"`, `"hmm"`,
 #'   `"hmm_switching"`, `"multilevel"`, `"sem"`). Default:
-#'   `c("dcvar_dynamic", "constant", "hmm", "multilevel", "sem")`.
+#'   `c("dcvar", "dcvar_dynamic", "constant", "hmm", "multilevel", "sem")`.
 #' @param margins Character vector of length 1 or 2 specifying marginal
 #'   families (`"normal"`, `"exponential"`, `"skew_normal"`, `"gamma"`).
 #'   Default: `"normal"`.
@@ -345,7 +345,7 @@ dcvar_cache_dir <- function(path = NULL, persist = FALSE) {
 #' status <- dcvar_compile(c("constant", "dcvar_dynamic"))
 #' print(status)
 #' }
-dcvar_compile <- function(models = c("dcvar_dynamic", "constant", "hmm", "multilevel", "sem"),
+dcvar_compile <- function(models = c("dcvar", "dcvar_dynamic", "constant", "hmm", "multilevel", "sem"),
                           margins = "normal",
                           copula = "gaussian",
                           backend = getOption("dcvar.backend", "auto"),
@@ -373,6 +373,7 @@ dcvar_compile <- function(models = c("dcvar_dynamic", "constant", "hmm", "multil
   .validate_copula(copula)
   backend <- .resolve_backend(backend)
   .validate_cache_dir_arg(cache_dir, arg_name = "cache_dir")
+  cache_dir_norm <- .normalize_cache_path(cache_dir)
   .validate_scalar_logical(force_recompile, "force_recompile")
   .validate_scalar_logical(quiet, "quiet")
 
@@ -388,10 +389,9 @@ dcvar_compile <- function(models = c("dcvar_dynamic", "constant", "hmm", "multil
     character(1)
   )
 
-  if (!dir.exists(cache_dir)) {
-    dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
+  if (!dir.exists(cache_dir_norm)) {
+    dir.create(cache_dir_norm, recursive = TRUE, showWarnings = FALSE)
   }
-  cache_dir_norm <- .normalize_cache_path(cache_dir)
 
   if (!quiet) {
     cli_inform(
@@ -399,18 +399,22 @@ dcvar_compile <- function(models = c("dcvar_dynamic", "constant", "hmm", "multil
     )
   }
 
+  duplicate_stan_file <- duplicated(stan_files)
+
   rows <- lapply(seq_along(expanded_models), function(i) {
     m <- expanded_models[[i]]
     sf <- stan_files[[i]]
-    pre_cached <- !force_recompile && .is_stan_file_cached(sf, backend, cache_dir)
+    effective_force <- force_recompile && !duplicate_stan_file[[i]]
+    pre_cached <- duplicate_stan_file[[i]] ||
+      (!effective_force && .is_stan_file_cached(sf, backend, cache_dir_norm))
     .compile_cache_state$last_hit <- pre_cached
 
     t0 <- proc.time()[["elapsed"]]
     .compile_model_backend(
       stan_file = sf,
       backend = backend,
-      cache_dir = cache_dir,
-      force_recompile = force_recompile,
+      cache_dir = cache_dir_norm,
+      force_recompile = effective_force,
       quiet = quiet
     )
     elapsed <- max(0, as.numeric(proc.time()[["elapsed"]] - t0))
@@ -464,6 +468,7 @@ dcvar_compile <- function(models = c("dcvar_dynamic", "constant", "hmm", "multil
 #' unlink(tmp_cache, recursive = TRUE)
 dcvar_clear_cache <- function(cache_dir = dcvar_cache_dir(), memory = TRUE) {
   .validate_cache_dir_arg(cache_dir, arg_name = "cache_dir")
+  cache_dir <- .normalize_cache_path(cache_dir)
   .validate_scalar_logical(memory, "memory")
 
   removed <- character(0)

@@ -204,13 +204,21 @@
                              platform = R.version$platform,
                              r_version = .r_minor_version(),
                              rstan_version = .pkg_version_string("rstan"),
-                             stanheaders_version = .pkg_version_string("StanHeaders")) {
+                             stanheaders_version = .pkg_version_string("StanHeaders"),
+                             rcppeigen_version = .pkg_version_string("RcppEigen"),
+                             rcpp_version = .pkg_version_string("Rcpp"),
+                             rcppparallel_version = .pkg_version_string("RcppParallel"),
+                             bh_version = .pkg_version_string("BH")) {
   hash(c(
     paste0("stan_hash:", stan_hash),
     paste0("platform:", platform),
     paste0("r_version:", r_version),
     paste0("rstan:", rstan_version),
-    paste0("stanheaders:", stanheaders_version)
+    paste0("stanheaders:", stanheaders_version),
+    paste0("rcppeigen:", rcppeigen_version),
+    paste0("rcpp:", rcpp_version),
+    paste0("rcppparallel:", rcppparallel_version),
+    paste0("bh:", bh_version)
   ))
 }
 
@@ -251,6 +259,7 @@
 #' @noRd
 .is_stan_file_cached <- function(stan_file, backend, cache_dir,
                                  call = caller_env()) {
+  cache_dir <- .normalize_cache_path(cache_dir)
   include_path <- .stan_include_paths(
     stan_file,
     system.file("stan", package = "dcvar", mustWork = TRUE)
@@ -310,6 +319,7 @@
     cli_abort("Stan source file {.file {stan_file}} does not exist.", call = call)
   }
   .validate_cache_dir_arg(cache_dir, arg_name = "cache_dir", call = call)
+  cache_dir <- .normalize_cache_path(cache_dir)
 
   include_path <- .stan_include_paths(
     stan_file,
@@ -395,9 +405,10 @@
     }
 
     visited <<- c(visited, file_path)
-    fingerprint <<- c(fingerprint, unname(tools::md5sum(file_path)))
+    fingerprint <<- c(fingerprint, paste0("md5:", unname(tools::md5sum(file_path))))
 
     for (include_name in .stan_direct_includes(file_path)) {
+      fingerprint <<- c(fingerprint, paste0("include:", include_name))
       resolved <- .stan_resolve_include(include_name, dirname(file_path), include_path)
       if (is.na(resolved)) {
         cli_abort(c(
@@ -413,10 +424,7 @@
 
   add_file(stan_file)
 
-  hash(c(
-    paste0("include_paths:", paste(include_path, collapse = "|")),
-    fingerprint
-  ))
+  hash(fingerprint)
 }
 
 
@@ -463,8 +471,12 @@
   rds_file <- .rstan_cache_path(cache_dir, cache_key)
 
   if (!force_recompile && exists(mem_key, envir = .rstan_model_cache, inherits = FALSE)) {
+    cached_mem <- get(mem_key, envir = .rstan_model_cache, inherits = FALSE)
+    if (!file.exists(rds_file)) {
+      .save_rstan_cache_atomic(cached_mem, cache_dir, cache_key, rds_file)
+    }
     .compile_cache_state$last_hit <- TRUE
-    return(get(mem_key, envir = .rstan_model_cache, inherits = FALSE))
+    return(cached_mem)
   }
 
   if (!force_recompile && file.exists(rds_file)) {
@@ -473,9 +485,19 @@
       error = \(e) NULL
     )
     if (inherits(cached_model, "stanmodel")) {
-      assign(mem_key, cached_model, envir = .rstan_model_cache)
-      .compile_cache_state$last_hit <- TRUE
-      return(cached_model)
+      dso_ok <- if (isS4(cached_model)) {
+        tryCatch({
+          suppressWarnings(cached_model@mk_cppmodule(cached_model))
+          TRUE
+        }, error = function(e) FALSE)
+      } else {
+        TRUE
+      }
+      if (dso_ok) {
+        assign(mem_key, cached_model, envir = .rstan_model_cache)
+        .compile_cache_state$last_hit <- TRUE
+        return(cached_model)
+      }
     }
     tryCatch(unlink(rds_file), error = \(e) NULL)
   }

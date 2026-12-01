@@ -218,7 +218,7 @@
   .validate_copula(copula, call = call)
   .validate_margin_families(margins, call = call)
 
-  if (identical(model_type, "dcvar_dynamic")) {
+  if (model_type %in% c("dcvar_dynamic", "dcvar_tv")) {
     if (!identical(copula, "gaussian")) {
       cli_abort(c(
         "Time-varying VAR components are currently implemented only for the Gaussian copula.",
@@ -236,16 +236,6 @@
       ), call = call)
     }
     return("hmm_switching.stan")
-  }
-
-  if (identical(model_type, "dcvar_tv")) {
-    if (!identical(copula, "gaussian")) {
-      cli_abort(c(
-        "Time-varying VAR components are currently implemented only for the Gaussian copula.",
-        "i" = "Use {.code copula = \"gaussian\"} (the default) with {.arg tv_phi} / {.arg tv_sigma}."
-      ), call = call)
-    }
-    return("dcvar_tv_mixed.stan")
   }
 
   if (model_type %in% c("sem_tv", "multilevel_tv")) {
@@ -274,7 +264,7 @@
     }
     mixed_file <- switch(model_type,
       constant = "constant_mixed.stan",
-      dcvar = "dcvar_mixed_ncp.stan",
+      dcvar = "dcvar_dynamic.stan",
       hmm = "hmm_mixed.stan",
       multilevel = "multilevel_mixed.stan",
       sem = "sem_mixed.stan",
@@ -290,7 +280,7 @@
 
   if (identical(copula, "clayton")) {
     if (identical(model_type, "constant") && identical(margins, "normal")) {
-      return("constant_NCl.stan")
+      return("constant_mixed_clayton.stan")
     }
     cli_abort(c(
       "The Clayton copula is currently implemented only for the constant model with normal margins.",
@@ -298,29 +288,13 @@
     ), call = call)
   }
 
-  if (identical(model_type, "multilevel")) {
-    return(if (margins == "normal") "multilevel_copula_var.stan" else "multilevel_EG.stan")
-  }
-  if (identical(model_type, "sem")) {
-    return(if (margins == "normal") "sem_copula_var.stan" else "sem_EG.stan")
-  }
-  if (identical(model_type, "sem_naive")) {
-    return(if (margins == "normal") "sem_naive_NG.stan" else "sem_naive_EG.stan")
-  }
-
-  base_files <- c(
-    constant = "constant_copula_var",
-    dcvar = "dcvar_model_ncp",
-    hmm = "hmm_copula_model"
-  )
-  if (!model_type %in% names(base_files)) {
+  switch(model_type,
+    constant = if (margins == "gamma") "constant_GG.stan" else "constant_mixed.stan",
+    dcvar = if (margins == "gamma") "dcvar_GG_ncp.stan" else "dcvar_dynamic.stan",
+    hmm = if (margins == "gamma") "hmm_GG.stan" else "hmm_mixed.stan",
+    multilevel = "multilevel_mixed.stan",
+    sem = "sem_mixed.stan",
+    sem_naive = "sem_naive_mixed.stan",
     cli_abort("Unknown model type: {.val {model_type}}.", call = call)
-  }
-  if (margins == "normal") {
-    paste0(base_files[[model_type]], ".stan")
-  } else {
-    suffix <- .margin_stan_suffix(margins, call = call)
-    ncp <- if (model_type == "dcvar") "_ncp" else ""
-    paste0(model_type, suffix, ncp, ".stan")
-  }
+  )
 }

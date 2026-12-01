@@ -37,7 +37,7 @@ make_constant_clayton_stub_fit <- function() {
 
 test_that("Clayton constant dispatch resolves the bundled Stan file", {
   expect_equal(.margin_stan_file("constant", "normal", copula = "clayton"),
-               "constant_NCl.stan")
+               "constant_mixed_clayton.stan")
   expect_true(file.exists(dcvar_stan_path("constant", copula = "clayton")))
   expect_error(.margin_stan_file("constant", "exponential", copula = "clayton"),
                "normal margins")

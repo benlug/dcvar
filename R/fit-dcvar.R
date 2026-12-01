@@ -191,19 +191,27 @@ dcvar <- function(data, vars, time_var = "time",
     cli_inform("Fitting DC-VAR model{margins_label} (n_time = {stan_data$n_time}, D = {stan_data$D})...")
   }
 
-  uses_engine <- is_tv && .uses_dynamic_stan_file(stan_file, margins = margins)
+  uses_engine <- .uses_dynamic_stan_file(stan_file, margins = margins, is_tv = is_tv)
   target_stan_file <- if (uses_engine) {
     dcvar_stan_path("dcvar_dynamic", margins = margins)
   } else {
     stan_file %||% dcvar_stan_path(model_type, margins = margins)
   }
+  exec_stan_data <- stan_data
   if (uses_engine) {
-    stan_data <- .as_dynamic_stan_data(stan_data)
+    if (!is_tv && identical(margins, "normal")) {
+      exec_stan_data$copula_normal_fastpath <- 1L
+    }
+    exec_stan_data <- .as_dynamic_stan_data(
+      exec_stan_data,
+      margins = margins,
+      skew_direction = skew_direction
+    )
   }
 
   D <- stan_data$D
   n_time_obs <- stan_data$n_time
-  default_init <- if (is_tv) {
+  default_init <- if (uses_engine || is_tv) {
     \() .init_dcvar_dynamic_params(D, n_time_obs, margins,
                                    tv_phi = phi_mask, tv_sigma = tv_sigma,
                                    P = 0L, zero_init_eta = FALSE)
@@ -213,7 +221,7 @@ dcvar <- function(data, vars, time_var = "time",
 
   sampled <- .execute_stan_fit(
     stan_file = target_stan_file,
-    stan_data = stan_data,
+    stan_data = exec_stan_data,
     backend = backend,
     chains = chains,
     iter_warmup = iter_warmup,

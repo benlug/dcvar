@@ -27,3 +27,15 @@ matrix compute_var_residuals_tv(matrix Y, vector mu, matrix phi_t, int n_time_ef
   }
   return eps;
 }
+
+// Spectral radius (largest |eigenvalue|) of a 2x2 matrix [[p11, p12], [p21, p22]].
+real spectral_radius_2x2(real p11, real p12, real p21, real p22) {
+  real tr = p11 + p22;
+  real det_phi = p11 * p22 - p12 * p21;
+  real disc = square(tr) - 4 * det_phi;
+  if (disc >= 0) {
+    real sqrt_disc = sqrt(disc);
+    return fmax(abs(0.5 * (tr + sqrt_disc)), abs(0.5 * (tr - sqrt_disc)));
+  }
+  return sqrt(abs(det_phi));
+}

@@ -2,14 +2,16 @@
 
 # --- routing (fast, no fit) -------------------------------------------------
 
-test_that("mixed margins route to the generic dynamic and HMM Stan models", {
+test_that("mixed margins route to the unified dynamic and HMM Stan models", {
   expect_equal(.margin_stan_file("dcvar", c("normal", "exponential")),
-               "dcvar_mixed_ncp.stan")
+               "dcvar_dynamic.stan")
   expect_equal(.margin_stan_file("hmm", c("normal", "gamma")),
                "hmm_mixed.stan")
-  # Identical-family vectors still route to the specialised models.
   expect_equal(.margin_stan_file("dcvar", c("normal", "normal")),
-               "dcvar_model_ncp.stan")
+               "dcvar_dynamic.stan")
+  # Homogeneous non-TV gamma keeps its shared scalar shape_gam model.
+  expect_equal(.margin_stan_file("dcvar", c("gamma", "gamma")),
+               "dcvar_GG_ncp.stan")
   expect_equal(.margin_stan_file("hmm", c("gamma", "gamma")),
                "hmm_GG.stan")
 })

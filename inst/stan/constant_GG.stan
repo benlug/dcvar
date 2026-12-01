@@ -1,13 +1,14 @@
-// Constant Copula VAR Model with Gamma-Gaussian Margins
+// Constant Copula VAR(1) Model with Homogeneous Gamma Margins (shared scalar shape_gam)
 
 functions {
 #include functions/gaussian_copula_uv.stan
 #include functions/var_residuals.stan
+#include functions/margins.stan
 }
 
 data {
   int<lower=2> n_time;
-  int<lower=2, upper=2> D;  // copula code is hard-wired bivariate
+  int<lower=2, upper=2> D;
   matrix[n_time, D] Y;
   vector[D] skew_direction;
 
@@ -18,6 +19,7 @@ data {
 
 transformed data {
   int n_time_eff = n_time - 1;
+  array[2] int gamma_fams = {4, 4};
 }
 
 parameters {
@@ -34,41 +36,30 @@ transformed parameters {
 }
 
 model {
-  vector[D] mean_lb;
   vector[D] mean_gam;
-  vector[D] sigma_gam;
   vector[D] rate_gam;
-  real sqrt_shape = sqrt(shape_gam);
-  real sigma_eps = 1e-9;
+  real tiny = 1e-9;
 
   mu ~ normal(0, sigma_mu_prior);
   to_vector(Phi) ~ normal(0, sigma_phi_prior);
   z_rho ~ normal(0, z_rho_prior_sd);
   shape_gam ~ lognormal(log(1), 0.5);
 
-  // Feasibility bounds
   for (i in 1:D) {
-    real m = -skew_direction[i] * eps[1, i];
-    for (t in 2:n_time_eff) m = fmax(m, -skew_direction[i] * eps[t, i]);
-    mean_lb[i] = fmax(m, 0);
-  }
-
-  for (i in 1:D) mean_gam[i] = mean_lb[i] + exp(eta[i]) + sigma_eps;
-  sigma_gam = mean_gam / sqrt_shape;
-  rate_gam = shape_gam ./ mean_gam;
-
-  for (i in 1:D) {
+    real lb = shifted_support_lb(eps[, i], skew_direction[i], n_time_eff);
+    mean_gam[i] = lb + exp(eta[i]) + tiny;
+    rate_gam[i] = shape_gam / mean_gam[i];
     target += lognormal_lpdf(mean_gam[i] | 0, 0.5) + eta[i];
   }
 
   for (t in 1:n_time_eff) {
-    row_vector[D] res = eps[t];
     vector[2] u_vec;
     for (i in 1:D) {
-      real x_shifted = mean_gam[i] + skew_direction[i] * res[i];
-      target += gamma_lpdf(x_shifted | shape_gam, rate_gam[i]);
-      u_vec[i] = gamma_cdf(x_shifted | shape_gam, rate_gam[i]);
-      if (skew_direction[i] < 0) u_vec[i] = 1.0 - u_vec[i];
+      vector[2] m_eval = gamma_shared_eval(
+        eps[t, i], skew_direction[i], mean_gam[i], shape_gam, rate_gam[i]
+      );
+      target += m_eval[1];
+      u_vec[i] = m_eval[2];
     }
     target += gaussian_copula_uv_lpdf(u_vec | rho);
   }
@@ -78,18 +69,17 @@ generated quantities {
   vector[n_time_eff] log_lik;
   matrix[n_time_eff, D] eps_rep;
   vector[D] sigma_gam;
-  vector[D] b_gq;
-  vector[D] rate_gam;
 
   {
     real sqrt_shape = sqrt(shape_gam);
-    real sigma_eps = 1e-9;
+    real tiny = 1e-9;
     vector[D] mean_gam;
+    vector[D] rate_gam;
+    vector[0] empty_vec;
+
     for (i in 1:D) {
-      real m = -skew_direction[i] * eps[1, i];
-      for (t in 2:n_time_eff) m = fmax(m, -skew_direction[i] * eps[t, i]);
-      b_gq[i] = fmax(m, 0);
-      mean_gam[i] = b_gq[i] + exp(eta[i]) + sigma_eps;
+      real lb = shifted_support_lb(eps[, i], skew_direction[i], n_time_eff);
+      mean_gam[i] = lb + exp(eta[i]) + tiny;
       sigma_gam[i] = mean_gam[i] / sqrt_shape;
       rate_gam[i] = shape_gam / mean_gam[i];
     }
@@ -98,22 +88,17 @@ generated quantities {
       log_lik[t] = 0;
       vector[2] u_vec;
       for (i in 1:D) {
-        real x_shifted = mean_gam[i] + skew_direction[i] * eps[t, i];
-        log_lik[t] += gamma_lpdf(x_shifted | shape_gam, rate_gam[i]);
-        u_vec[i] = gamma_cdf(x_shifted | shape_gam, rate_gam[i]);
-        if (skew_direction[i] < 0) u_vec[i] = 1.0 - u_vec[i];
+        vector[2] m_eval = gamma_shared_eval(
+          eps[t, i], skew_direction[i], mean_gam[i], shape_gam, rate_gam[i]
+        );
+        log_lik[t] += m_eval[1];
+        u_vec[i] = m_eval[2];
       }
       log_lik[t] += gaussian_copula_uv_lpdf(u_vec | rho);
 
-      // NOTE: eps_rep contains copula-level z-scores, not gamma residuals,
-      // because Stan lacks a gamma inverse CDF. plot_ppc() rejects gamma
-      // fits until replicated residuals are available on the margin scale.
-      {
-        real z1_rep = std_normal_rng();
-        real z2_rep = rho * z1_rep + sqrt(1 - square(rho)) * std_normal_rng();
-        eps_rep[t, 1] = z1_rep;
-        eps_rep[t, 2] = z2_rep;
-      }
+      eps_rep[t, ] = gaussian_copula_const_eps_rep_rng(
+        rho, D, gamma_fams, skew_direction, empty_vec, empty_vec, empty_vec
+      );
     }
   }
 }

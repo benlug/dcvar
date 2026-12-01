@@ -5,11 +5,10 @@
 test_that("multilevel mixed margins route and build a family array", {
   expect_equal(.margin_stan_file("multilevel", c("normal", "exponential")),
                "multilevel_mixed.stan")
-  # Homogeneous normal/exponential keep the specialised models.
   expect_equal(.margin_stan_file("multilevel", c("normal", "normal")),
-               "multilevel_copula_var.stan")
+               "multilevel_mixed.stan")
   expect_equal(.margin_stan_file("multilevel", c("exponential", "exponential")),
-               "multilevel_EG.stan")
+               "multilevel_mixed.stan")
   expect_equal(.margin_stan_file("multilevel", c("gamma", "gamma")),
                "multilevel_mixed.stan")
   expect_equal(.margin_stan_file("multilevel", c("skew_normal", "skew_normal")),
@@ -88,9 +87,8 @@ test_that("SEM mixed margins route and build a family array", {
                "sem_mixed.stan")
   expect_equal(.margin_stan_file("sem_naive", c("normal", "gamma")),
                "sem_naive_mixed.stan")
-  # Homogeneous normal/exponential keep the specialised models.
   expect_equal(.margin_stan_file("sem", c("normal", "normal")),
-               "sem_copula_var.stan")
+               "sem_mixed.stan")
   expect_equal(.margin_stan_file("sem", c("gamma", "gamma")),
                "sem_mixed.stan")
   expect_equal(.margin_stan_file("sem_naive", c("skew_normal", "skew_normal")),

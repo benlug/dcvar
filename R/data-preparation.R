@@ -329,12 +329,25 @@
 
 #' Internal: augment a prepared Stan data list into the dcvar_dynamic.stan block
 #' @noRd
-.as_dynamic_stan_data <- function(stan_data) {
+.as_dynamic_stan_data <- function(stan_data, margins = NULL, skew_direction = NULL) {
   D <- stan_data$D
   n_time <- stan_data$n_time
 
-  stan_data$family <- stan_data$family %||% rep(1L, D)
-  stan_data$skew_direction <- stan_data$skew_direction %||% rep(1, D)
+  if (is.null(stan_data$family)) {
+    if (is.null(margins)) {
+      stan_data$family <- rep(1L, D)
+    } else {
+      margins_vec <- rep(margins, length.out = D)
+      stan_data$family <- unname(as.integer(.family_codes[margins_vec]))
+    }
+  }
+  if (is.null(stan_data$skew_direction)) {
+    stan_data$skew_direction <- if (is.null(skew_direction)) {
+      rep(1, D)
+    } else {
+      as.numeric(skew_direction)
+    }
+  }
   stan_data$tv_phi <- stan_data$tv_phi %||% 0L
   stan_data$phi_tv_mask <- stan_data$phi_tv_mask %||% rep(0L, 4L)
   stan_data$tv_sigma <- stan_data$tv_sigma %||% 0L
@@ -351,6 +364,56 @@
   stan_data$zero_init_eta <- stan_data$zero_init_eta %||% 0L
   stan_data$copula_normal_fastpath <- stan_data$copula_normal_fastpath %||% 0L
 
+  stan_data
+}
+
+
+#' Internal: augment prepared constant-copula data for unified constant engines
+#' @noRd
+.as_constant_stan_data <- function(stan_data, margins, skew_direction = NULL,
+                                   copula = "gaussian") {
+  D <- stan_data$D
+  margins_vec <- rep(margins, length.out = D)
+  stan_data$family <- stan_data$family %||% unname(as.integer(.family_codes[margins_vec]))
+  stan_data$skew_direction <- stan_data$skew_direction %||%
+    (if (is.null(skew_direction)) rep(1, D) else as.numeric(skew_direction))
+  stan_data$sigma_eps_prior <- stan_data$sigma_eps_prior %||% 1
+  if (identical(copula, "clayton")) {
+    stan_data$half_normal_sigma_prior <- as.integer(!.is_mixed_margins(margins))
+  } else {
+    stan_data$copula_normal_fastpath <- as.integer(all(margins_vec == "normal"))
+  }
+  stan_data
+}
+
+
+#' Internal: augment prepared HMM data for the unified non-switching HMM engine
+#' @noRd
+.as_hmm_mixed_stan_data <- function(stan_data, margins, skew_direction = NULL) {
+  D <- stan_data$D
+  margins_vec <- rep(margins, length.out = D)
+  stan_data$family <- stan_data$family %||% unname(as.integer(.family_codes[margins_vec]))
+  stan_data$skew_direction <- stan_data$skew_direction %||%
+    (if (is.null(skew_direction)) rep(1, D) else as.numeric(skew_direction))
+  stan_data$sigma_eps_prior <- stan_data$sigma_eps_prior %||% 1
+  stan_data$copula_normal_fastpath <- as.integer(all(margins_vec == "normal"))
+  stan_data
+}
+
+
+#' Internal: augment prepared multilevel / SEM data for unified mixed engines
+#' @noRd
+.as_hier_mixed_stan_data <- function(stan_data, model_type, margins,
+                                     skew_direction = NULL) {
+  D <- 2L
+  margins_vec <- rep(margins, length.out = D)
+  stan_data$family <- stan_data$family %||% unname(as.integer(.family_codes[margins_vec]))
+  stan_data$skew_direction <- stan_data$skew_direction %||%
+    (if (is.null(skew_direction)) rep(1, D) else as.numeric(skew_direction))
+  stan_data$normal_uses_sigma <- as.integer(
+    !.uses_sem_multilevel_mixed_engine(model_type, margins) &&
+      identical(margins[[1L]], "normal")
+  )
   stan_data
 }
 

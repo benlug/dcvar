@@ -185,7 +185,14 @@ dcvar_sem <- function(data, indicators, J = NULL, lambda = NULL, sigma_e = NULL,
   } else {
     "sem"
   }
-  target_stan_file <- stan_file %||% dcvar_stan_path(model_type, margins = margins)
+  bundled_stan <- dcvar_stan_path(model_type, margins = margins)
+  uses_bundled_stan <- is.null(stan_file) || .same_stan_file(stan_file, bundled_stan)
+  target_stan_file <- stan_file %||% bundled_stan
+  exec_stan_data <- if (uses_bundled_stan && !is_tv) {
+    .as_hier_mixed_stan_data(stan_data, model_type, margins, skew_direction = skew_direction)
+  } else {
+    stan_data
+  }
 
   default_init <- if (is_tv) {
     \() .init_sem_tv_params(n_time_obs, margins, tv_phi = phi_mask, tv_sigma = tv_sigma)
@@ -198,7 +205,7 @@ dcvar_sem <- function(data, indicators, J = NULL, lambda = NULL, sigma_e = NULL,
 
   sampled <- .execute_stan_fit(
     stan_file = target_stan_file,
-    stan_data = stan_data,
+    stan_data = exec_stan_data,
     backend = backend,
     chains = chains,
     iter_warmup = iter_warmup,

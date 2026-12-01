@@ -150,15 +150,22 @@ dcvar_hmm <- function(data, vars, K = 2,
     cli_inform("Fitting HMM copula model{margins_label} (n_time = {stan_data$n_time}, D = {stan_data$D}, K = {K})...")
   }
 
-  target_stan_file <- if (uses_engine) {
+  bundled_stan <- if (uses_engine) {
     dcvar_stan_path("hmm_switching")
   } else {
-    stan_file %||% dcvar_stan_path("hmm", margins = base_margins)
+    dcvar_stan_path("hmm", margins = base_margins)
+  }
+  target_stan_file <- if (uses_engine) {
+    bundled_stan
+  } else {
+    stan_file %||% bundled_stan
   }
 
+  exec_stan_data <- stan_data
   if (uses_engine) {
     stan_data <- .as_hmm_switching_stan_data(stan_data, sw, cfg$family, cfg$skew,
                                              prior_phi_dev_sd = prior_phi_sd)
+    exec_stan_data <- stan_data
     if (sw$mu == 1L && all(sw$phi_mask == 1L) && stan_data$n_time < 150) {
       cli_warn(c(
         "All-switching (mu + Phi + rho) on a short series (n_time = {stan_data$n_time}) is weakly identified.",
@@ -174,6 +181,9 @@ dcvar_hmm <- function(data, vars, K = 2,
         "i" = "States are ordered by increasing correlation, so the first state specification is the lowest-rho state."
       ))
     }
+  } else if ((is.null(stan_file) || .same_stan_file(stan_file, bundled_stan)) &&
+             !identical(base_margins, "gamma")) {
+    exec_stan_data <- .as_hmm_mixed_stan_data(stan_data, base_margins, skew_direction = base_skew)
   }
 
   D <- stan_data$D
@@ -185,7 +195,7 @@ dcvar_hmm <- function(data, vars, K = 2,
 
   sampled <- .execute_stan_fit(
     stan_file = target_stan_file,
-    stan_data = stan_data,
+    stan_data = exec_stan_data,
     backend = backend,
     chains = chains,
     iter_warmup = iter_warmup,

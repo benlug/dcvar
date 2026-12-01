@@ -152,6 +152,11 @@ dcvar_multilevel <- function(data, vars,
   cli_inform("Fitting {model_label} copula VAR model{margins_label} (N = {N}, n_time = {n_time_obs})...")
 
   target_stan_file <- stan_file %||% bundled_stan
+  exec_stan_data <- if (uses_bundled_stan && !is_tv) {
+    .as_hier_mixed_stan_data(stan_data, "multilevel", margins, skew_direction = skew_direction)
+  } else {
+    stan_data
+  }
   default_init <- if (is_tv) {
     \() .init_multilevel_tv_params(2L, N, n_time_obs, margins = margins,
                                    tv_phi = phi_mask, tv_sigma = tv_sigma)
@@ -161,7 +166,7 @@ dcvar_multilevel <- function(data, vars,
 
   sampled <- .execute_stan_fit(
     stan_file = target_stan_file,
-    stan_data = stan_data,
+    stan_data = exec_stan_data,
     backend = backend,
     chains = chains,
     iter_warmup = iter_warmup,

@@ -11,21 +11,23 @@
 
 # --- routing (fast, no fit) -------------------------------------------------
 
-test_that("the dynamic engine is reachable and public paths remain prepare-compatible", {
+test_that("the dynamic engine serves dcvar, dcvar_tv, and dcvar_covariate", {
   dyn <- dcvar_stan_path("dcvar_dynamic")
   expect_true(file.exists(dyn))
   expect_match(dyn, "dcvar_dynamic\\.stan$")
 
-  # Public model-specific paths match the exported prepare_*() data contracts;
-  # wrappers route bundled TV / drift-covariate fits to dcvar_dynamic internally.
-  expect_match(dcvar_stan_path("dcvar_tv"), "dcvar_tv_mixed\\.stan$")
-  expect_match(dcvar_stan_path("dcvar_covariate"), "dcvar_covariate_ncp\\.stan$")
+  expect_match(dcvar_stan_path("dcvar"), "dcvar_dynamic\\.stan$")
+  expect_match(dcvar_stan_path("dcvar", margins = "gamma"), "dcvar_GG_ncp\\.stan$")
+  expect_match(dcvar_stan_path("dcvar_tv"), "dcvar_dynamic\\.stan$")
+  expect_match(dcvar_stan_path("dcvar_covariate"), "dcvar_dynamic\\.stan$")
   expect_match(dcvar_stan_path("dcvar_covariate_nodrift"), "dcvar_covariate_nodrift\\.stan$")
 
   expect_true(.uses_dynamic_stan_file(NULL))
+  expect_false(.uses_dynamic_stan_file(NULL, margins = "gamma", is_tv = FALSE))
+  expect_true(.uses_dynamic_stan_file(NULL, margins = "gamma", is_tv = TRUE))
   expect_true(.uses_dynamic_stan_file(dyn))
-  expect_false(.uses_dynamic_stan_file(dcvar_stan_path("dcvar_tv")))
-  expect_false(.uses_dynamic_stan_file(dcvar_stan_path("dcvar_covariate")))
+  expect_false(.uses_dynamic_stan_file(dcvar_stan_path("dcvar", margins = "gamma")))
+  expect_false(.uses_dynamic_stan_file(dcvar_stan_path("dcvar_covariate_nodrift")))
 })
 
 test_that(".as_dynamic_stan_data fills the engine block for both entry shapes", {
@@ -241,28 +243,77 @@ test_that("a custom stan_file bypasses the dynamic engine on the TV path", {
   skip_if_no_rstan()
   skip_if_not_slow()
 
-  # With a user-supplied legacy TV Stan file, the data is NOT augmented (no
-  # covariate predictor / drift fields) and the legacy parameter block is used.
+  # With a user-supplied custom TV Stan file, the data is NOT augmented with
+  # engine-only covariate fields and the custom parameter block is used.
+  custom_tv <- tempfile("custom_tv_", fileext = ".stan")
+  on.exit(unlink(custom_tv), add = TRUE)
+  writeLines(c(
+    "data {",
+    "  int<lower=2> n_time;",
+    "  int<lower=2, upper=2> D;",
+    "  matrix[n_time, D] Y;",
+    "  array[D] int<lower=1, upper=4> family;",
+    "  vector[D] skew_direction;",
+    "  int<lower=0, upper=1> tv_phi;",
+    "  array[4] int<lower=0, upper=1> phi_tv_mask;",
+    "  int<lower=0, upper=1> tv_sigma;",
+    "  real<lower=0> sigma_mu_prior;",
+    "  real<lower=0> sigma_phi_prior;",
+    "  real<lower=0> sigma_eps_prior;",
+    "  real<lower=0> sigma_omega_prior;",
+    "  real<lower=0> rho_init_prior_sd;",
+    "  real<lower=0> tau_phi_prior;",
+    "  real<lower=0> tau_sigma_prior;",
+    "  real<lower=0> barrier_k;",
+    "}",
+    "transformed data { int n_time_eff = n_time - 1; }",
+    "parameters {",
+    "  vector[D] mu;",
+    "  matrix[D, D] Phi;",
+    "  vector<lower=0.01>[D] sigma_eps;",
+    "  real z_rho_init;",
+    "  real<lower=0.001> sigma_omega;",
+    "  vector[n_time_eff] omega_raw;",
+    "  vector<lower=0>[2] tau_phi;",
+    "  matrix[n_time_eff, 2] phi_raw;",
+    "}",
+    "transformed parameters {",
+    "  vector[n_time_eff] rho = rep_vector(tanh(z_rho_init), n_time_eff);",
+    "}",
+    "model {",
+    "  mu ~ normal(0, sigma_mu_prior);",
+    "  to_vector(Phi) ~ normal(0, sigma_phi_prior);",
+    "  sigma_eps ~ exponential(1.0 / sigma_eps_prior);",
+    "  z_rho_init ~ normal(0, rho_init_prior_sd);",
+    "  sigma_omega ~ exponential(1.0 / sigma_omega_prior);",
+    "  omega_raw ~ std_normal();",
+    "  tau_phi ~ exponential(1.0 / tau_phi_prior);",
+    "  to_vector(phi_raw) ~ std_normal();",
+    "}",
+    "generated quantities {",
+    "  matrix[n_time_eff, 4] phi_t = rep_matrix(0, n_time_eff, 4);",
+    "  vector[n_time_eff] log_lik = rep_vector(0, n_time_eff);",
+    "  matrix[n_time_eff, D] eps_rep = rep_matrix(0, n_time_eff, D);",
+    "}"
+  ), custom_tv)
+
   sim <- simulate_dcvar(
     n_time = 30, rho_trajectory = rho_decreasing(30, 0.6, 0.2), seed = 5
   )
-  legacy_tv <- dcvar_stan_path("dcvar_tv")
-  expect_true(nzchar(legacy_tv))
   fit <- dcvar(
     sim$Y_df, vars = c("y1", "y2"), tv_phi = "ar",
-    stan_file = legacy_tv,
-    chains = 1, iter_warmup = 60, iter_sampling = 60, refresh = 0, seed = 6
+    stan_file = custom_tv,
+    chains = 1, iter_warmup = 40, iter_sampling = 40, refresh = 0, seed = 6
   )
   expect_s3_class(fit, "dcvar_tv_fit")
   v <- posterior::variables(draws(fit))
-  # The legacy TV file has no covariate predictor, so beta_0 is absent.
   expect_false("beta_0" %in% v)
   expect_true(all(c("z_rho_init", "rho[1]") %in% v))
 })
 
-# --- posterior equivalence vs the legacy covariate Stan file (slow, gated) ---
+# --- posterior agreement on step-change data (slow, gated) -------------------
 
-test_that("covariate engine reproduces the legacy covariate posterior", {
+test_that("covariate drift and nodrift models agree on step-change data", {
   skip_if_no_rstan()
   skip_if_not_slow()
 
@@ -280,22 +331,14 @@ test_that("covariate engine reproduces the legacy covariate posterior", {
     adapt_delta = 0.99, refresh = 0, seed = 999
   )
 
-  fit_engine <- do.call(dcvar_covariate, common)
-  legacy_path <- dcvar_stan_path("dcvar_covariate")
-  expect_true(nzchar(legacy_path))
-  fit_legacy <- do.call(dcvar_covariate, c(common, list(stan_file = legacy_path)))
+  fit_drift <- do.call(dcvar_covariate, c(common, list(drift = TRUE)))
+  fit_nodrift <- do.call(dcvar_covariate, c(common, list(drift = FALSE)))
 
-  ce <- coef(fit_engine)
-  cl <- coef(fit_legacy)
-  expect_equal(unname(ce$mu), unname(cl$mu), tolerance = 0.05)
-  expect_equal(unname(ce$Phi), unname(cl$Phi), tolerance = 0.06)
-  expect_equal(unname(ce$sigma_eps), unname(cl$sigma_eps), tolerance = 0.05)
-  expect_equal(unname(ce$beta_0), unname(cl$beta_0), tolerance = 0.08)
-  expect_equal(unname(ce$beta), unname(cl$beta), tolerance = 0.08)
-  expect_equal(unname(ce$sigma_omega), unname(cl$sigma_omega), tolerance = 0.06)
-
-  # The dependence trajectories should agree across the whole series.
-  re <- rho_trajectory(fit_engine)$mean
-  rl <- rho_trajectory(fit_legacy)$mean
-  expect_equal(re, rl, tolerance = 0.05)
+  cd <- coef(fit_drift)
+  cn <- coef(fit_nodrift)
+  expect_equal(unname(cd$mu), unname(cn$mu), tolerance = 0.05)
+  expect_equal(unname(cd$Phi), unname(cn$Phi), tolerance = 0.06)
+  expect_equal(unname(cd$sigma_eps), unname(cn$sigma_eps), tolerance = 0.05)
+  expect_lt(cd$beta[[1]], 0)
+  expect_lt(cn$beta[[1]], 0)
 })

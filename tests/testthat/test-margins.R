@@ -56,37 +56,41 @@ test_that(".margin_stan_suffix returns correct suffix for each margin type", {
   expect_equal(.margin_stan_suffix("gamma"), "_GG")
 })
 
-test_that(".margin_stan_file returns correct filename for normal margins", {
+test_that(".margin_stan_file returns canonical engine filenames for normal margins", {
   expect_equal(.margin_stan_file("constant", "normal"),
-               "constant_copula_var.stan")
+               "constant_mixed.stan")
   expect_equal(.margin_stan_file("dcvar", "normal"),
-               "dcvar_model_ncp.stan")
+               "dcvar_dynamic.stan")
   expect_equal(.margin_stan_file("hmm", "normal"),
-               "hmm_copula_model.stan")
+               "hmm_mixed.stan")
   expect_equal(.margin_stan_file("multilevel", "normal"),
-               "multilevel_copula_var.stan")
+               "multilevel_mixed.stan")
   expect_equal(.margin_stan_file("sem_naive", "normal"),
-               "sem_naive_NG.stan")
+               "sem_naive_mixed.stan")
 })
 
-test_that(".margin_stan_file returns correct filename for non-normal margins", {
+test_that(".margin_stan_file returns canonical filenames for non-normal margins", {
   expect_equal(.margin_stan_file("constant", "exponential"),
-               "constant_EG.stan")
+               "constant_mixed.stan")
   expect_equal(.margin_stan_file("dcvar", "exponential"),
-               "dcvar_EG_ncp.stan")
+               "dcvar_dynamic.stan")
   expect_equal(.margin_stan_file("hmm", "exponential"),
-               "hmm_EG.stan")
+               "hmm_mixed.stan")
   expect_equal(.margin_stan_file("multilevel", "exponential"),
-               "multilevel_EG.stan")
+               "multilevel_mixed.stan")
   expect_equal(.margin_stan_file("sem_naive", "exponential"),
-               "sem_naive_EG.stan")
+               "sem_naive_mixed.stan")
 
   expect_equal(.margin_stan_file("dcvar", "skew_normal"),
-               "dcvar_SNG_ncp.stan")
+               "dcvar_dynamic.stan")
+  expect_equal(.margin_stan_file("constant", "gamma"),
+               "constant_GG.stan")
+  expect_equal(.margin_stan_file("dcvar", "gamma"),
+               "dcvar_GG_ncp.stan")
   expect_equal(.margin_stan_file("hmm", "gamma"),
                "hmm_GG.stan")
   expect_equal(.margin_stan_file("constant", "normal", copula = "clayton"),
-               "constant_NCl.stan")
+               "constant_mixed_clayton.stan")
 })
 
 # ---------------------------------------------------------------------------
@@ -134,14 +138,14 @@ test_that(".validate_margins rejects invalid entries and wrong length", {
                "length 1 or 2")
 })
 
-test_that(".margin_stan_file routes mixed margins to the generic model", {
+test_that(".margin_stan_file routes mixed margins and preserves scalar-shape gamma", {
   expect_equal(.margin_stan_file("constant", c("normal", "exponential")),
                "constant_mixed.stan")
   expect_equal(.margin_stan_file("constant", c("skew_normal", "gamma")),
                "constant_mixed.stan")
-  # Identical-family vectors keep routing to the specialised models.
   expect_equal(.margin_stan_file("constant", c("normal", "normal")),
-               "constant_copula_var.stan")
+               "constant_mixed.stan")
+  # Homogeneous gamma keeps its shared scalar shape_gam model.
   expect_equal(.margin_stan_file("constant", c("gamma", "gamma")),
                "constant_GG.stan")
 })

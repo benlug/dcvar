@@ -13,6 +13,10 @@ name: Backend Stan tests
 
 permissions: read-all
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.slow_tests || false }}
+  cancel-in-progress: true
+
 jobs:
   backend-tests:
     runs-on: ubuntu-latest
@@ -23,13 +27,13 @@ jobs:
       matrix:
         config:
           - group: rstan-core
-            test_filter: "fit-(constant|dcvar|hmm)|convergence|extract|predict|plot|pit|interpret|loo-compare|as-data-frame|reproducibility"
+            test_filter: "fit-(constant|dcvar|hmm)|convergence|extract|predict|plot|pit|interpret|loo-compare|as-data-frame|reproducibility|applicability|validation-edges|cache-precompile"
             install_cmdstan: false
           - group: rstan-extended
-            test_filter: "fit-tv|fit-sem|sem-naive|fit-multilevel|multilevel-exponential|fit-mixed|constant-clayton|dcvar-dynamic-equivalence|covariate|hmm-switching"
+            test_filter: "fit-tv|fit-sem|sem-naive|fit-multilevel|multilevel-exponential|fit-mixed|constant-clayton|dcvar-dynamic-equivalence|covariate|hmm-switching|causal-sem"
             install_cmdstan: false
           - group: cmdstanr
-            test_filter: "fit-cmdstanr|stan-utils|hmm-switching|dcvar-dynamic-equivalence"
+            test_filter: "fit-cmdstanr|stan-utils|hmm-switching|dcvar-dynamic-equivalence|causal-sem-fit"
             install_cmdstan: true
 
     env:
@@ -41,7 +45,7 @@ jobs:
       TESTTHAT_FILTER: ${{ matrix.config.test_filter }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: r-lib/actions/setup-pandoc@v2
 

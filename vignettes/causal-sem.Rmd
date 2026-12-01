@@ -7,174 +7,200 @@ vignette: >
   %\VignetteEncoding{UTF-8}
 ---
 
-```{r setup, include=FALSE}
-knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>"
+)
 library(dcvar)
 ```
 
-`dcvar_causal_sem()` estimates cross-sectional two-group Bayesian structural
-equation models in which one structural variable is latent and measured by
-three ordinal probit indicators. Group-specific intercepts, regression slopes,
-structural error variances, and treated-group indicator residual scales allow
-treatment effect heterogeneity across groups $g \in \{1, 2\}$ (control and
-treated):
+## Introduction
 
-| `model` | Latent variable | Estimands in `causal_effects()` |
-| --- | --- | --- |
-| `"latent_covariate"` | Baseline covariate $\xi$ | ATE, treatment-covariate interaction, conditional effects |
-| `"latent_outcome"` | Outcome $\eta$ | ATE, treatment-covariate interaction, conditional effects |
-| `"latent_mediator"` | Post-treatment mediator $M$ | ATE, ADE, AIE |
-| `"latent_mediator_baseline"` | Baseline mediator $M_{\mathrm{pre}}$ | ATE, ADE, AIE |
+In randomized experiments and observational studies across psychology, education, and clinical research, we often want to compare a control group ($g = 1$) and a treated group ($g = 2$) when one of the key constructs is not observed directly. Instead, baseline severity, a post-treatment mechanism (mediator), or the outcome itself may be measured through a short battery of Likert-type ordinal items with 3 to 5 response categories.
 
-## Measurement Model and Scale Identification
+Replacing those ordinal items with a simple sum score and fitting an ordinary linear regression introduces two well-known problems: measurement error attenuates regression slopes (and can bias direct and indirect mediation paths in opposite directions), and treating coarse ordinal thresholds as equally spaced can manufacture spurious treatment-by-covariate interactions when the two groups sit at different parts of the scale.
 
-For person $i$ in group $g_i \in \{1, 2\}$ with latent factor $L_i$ and ordinal
-indicators $U_{ij} \in \{1, \ldots, K_j\}$ ($j = 1, 2, 3$; $3 \le K_j \le 5$),
-responses follow an ordered probit model with group-invariant loadings
-$\lambda = (\lambda_1, \lambda_2, \lambda_3)^\top$ and thresholds
-$\tau_j = (\tau_{j,1}, \ldots, \tau_{j,K_j-1})^\top$:
-$$\Pr(U_{ij} = k \mid L_i, g_i = g) = \Phi\!\left(\frac{\tau_{j,k} - \lambda_j L_i}{\sigma_{u,gj}}\right) - \Phi\!\left(\frac{\tau_{j,k-1} - \lambda_j L_i}{\sigma_{u,gj}}\right),$$
-with $\tau_{j,0} = -\infty$ and $\tau_{j,K_j} = +\infty$. Location and scale
-are identified without external anchor values by fixing $\lambda_1 = 1$,
-setting the marginal factor mean in the control group to zero, and fixing
-control item residual scales to $\sigma_{u,1j} = 1$, while $\sigma_{u,2j} > 0$
-and structural residual variances remain free.
+`dcvar_causal_sem()` addresses this setting by coupling a two-group structural regression model with an ordered probit measurement model estimated jointly in Stan. Crucially, regression intercepts, slopes, structural error variances, and treated-group item residual variances are allowed to differ across groups, accommodating genuine treatment effect heterogeneity rather than assuming constant effects everywhere.
 
-By default (`standardize = TRUE`), manifest continuous variables are centered
-and scaled across the pooled sample prior to sampling, with transformation
-constants stored in `fit$meta$scales`. `causal_effects()` transforms estimates
-back to input outcome and covariate units (`scale = "response"`), whereas
-`coef()` reports parameters on the internal estimation scale; latent outcomes
-are always reported on the identified factor scale.
+## Four Causal Designs at a Glance
 
-## Data Preparation and Estimation
+Depending on *which* variable in your substantive design is latent (measured by three ordinal indicators $U_1, U_2, U_3$) and *which* variables are observed continuously, `dcvar_causal_sem()` supports four model structures:
 
-`simulate_dcvar_causal_sem()` generates data directly on the identified scale
-(`standardize = FALSE` in its returned `args` list) together with analytical
-population effects:
+| `model` | Which construct is latent? | Observed continuous variables | Causal estimands in `causal_effects()` |
+| --- | --- | --- | --- |
+| `"latent_covariate"` | Baseline covariate $\xi$ | Post-treatment outcome $Y$ | Average treatment effect (`ATE`), treatment $\times$ covariate interaction, conditional effects |
+| `"latent_outcome"` | Post-treatment outcome $\eta$ | Baseline covariate $Z$ | `ATE`, treatment $\times$ covariate interaction, conditional effects |
+| `"latent_mediator"` | Post-treatment mediator $M$ | Pre-treatment baselines $(M_{\mathrm{pre}}, Y_{\mathrm{pre}})$ and outcome $Y$ | `ATE`, adjusted direct effect (`ADE`), average indirect effect (`AIE`) |
+| `"latent_mediator_baseline"` | Baseline mediator $M_{\mathrm{pre}}$ | Baseline outcome $Y_{\mathrm{pre}}$, post-treatment mediator $M$, and outcome $Y$ | `ATE`, `ADE`, `AIE` |
+
+## Ordered Probit Measurement and Scale Identification
+
+Suppose person $i$ belongs to group $g_i \in \{1, 2\}$ and has latent factor score $L_i$. Their responses on three ordinal indicators $U_{ij} \in \{1, \ldots, K_j\}$ ($j = 1, 2, 3$, with $3 \le K_j \le 5$ ordered categories) follow an ordered probit model:
+$$
+\Pr(U_{ij} = k \mid L_i, g_i = g)
+  = \Phi\!\left(\frac{\tau_{j,k} - \lambda_j L_i}{\sigma_{u,gj}}\right)
+  - \Phi\!\left(\frac{\tau_{j,k-1} - \lambda_j L_i}{\sigma_{u,gj}}\right),
+$$
+with boundary cutpoints $\tau_{j,0} = -\infty$ and $\tau_{j,K_j} = +\infty$.
+
+To make comparisons between the control and treated groups meaningful, the measurement model enforces **measurement invariance** on the factor loadings $\lambda = (\lambda_1, \lambda_2, \lambda_3)^\top$ and item thresholds $\tau_j$ across both groups. Because a latent variable has no intrinsic origin or unit of measurement, `dcvar_causal_sem()` anchors the scale using the control group as the reference:
+
+1. **Factor loading anchor**: the first item loading is fixed to $\lambda_1 = 1$, while $\lambda_2$ and $\lambda_3$ are estimated freely.
+2. **Location anchor**: the marginal mean of the latent factor in the control group ($g = 1$) is fixed to $0$.
+3. **Item residual scale anchor**: the underlying probit residual standard deviations are fixed to $\sigma_{u,1j} = 1$ in the control group, while the treated group's item residual scales $\sigma_{u,2j} > 0$ are estimated freely.
+
+This parameterization identifies all structural group differences without arbitrary threshold constraints.
+
+### How standardization interacts with reported scales
+
+By default (`standardize = TRUE`), observed continuous variables (such as $Y$, $Z$, or baseline scores) are centered and scaled across the pooled sample before Stan runs, which keeps the default priors well scaled regardless of whether an outcome is measured on a 0–10 or 0–1000 range. When you extract results:
+
+- **`causal_effects()`** automatically transforms effects back to the original units of your observed outcome and covariate (`scale = "response"`). When the outcome itself is latent (`"latent_outcome"`), effects are reported in units of the identified latent factor $\eta$.
+- **`coef()`** returns the raw model parameters on the internal estimation scale (with pooling constants stored in `fit$meta$scales`).
+
+## Simulating and Preparing Two-Group Data
+
+To see the data structure and true population estimands for all four designs, we can simulate 100 control and 100 treated observations per model with `simulate_dcvar_causal_sem()`:
 
 ```{r simulate}
 model_names <- c(
-  "latent_covariate", "latent_outcome",
-  "latent_mediator", "latent_mediator_baseline"
+  "latent_covariate",
+  "latent_outcome",
+  "latent_mediator",
+  "latent_mediator_baseline"
 )
-simulations <- setNames(lapply(model_names, function(model) {
-  simulate_dcvar_causal_sem(n = c(100, 100), model = model, seed = 42)
+
+simulations <- setNames(lapply(model_names, function(m) {
+  simulate_dcvar_causal_sem(n = c(100, 100), model = m, seed = 42)
 }), model_names)
 
 lapply(simulations, `[[`, "effects")
 ```
 
-```{r fit, eval=FALSE}
+Each simulated object includes `data`, true `effects`, variable `roles`, and a ready-to-use `args` list that can be passed straight into `dcvar_causal_sem()`:
+
+```{r fit, eval = FALSE}
 fits <- lapply(simulations, function(sim) {
   do.call(dcvar_causal_sem, c(sim$args, list(
-    seed = 42, chains = 4, iter_warmup = 1000, iter_sampling = 1000
+    chains = 4,
+    iter_warmup = 1000,
+    iter_sampling = 1000,
+    seed = 42
   )))
 })
-lapply(fits, causal_effects)
-lapply(fits, dcvar_diagnostics)
 ```
 
-For empirical data, role arguments map manifest variables to data columns,
-while the latent role names an unobserved factor mapped to three ordered-factor
-columns via `indicators`. Declared factor levels must match across groups (even
-if a category has zero count within one group, provided it is non-constant
-globally); `prepare_causal_sem_data()` validates role assignments and rejects
-missing values or globally constant indicators without dropping observations:
+### Preparing empirical datasets
+
+When working with real data, you map column names in your data frame to substantive roles (`treatment`, `outcome`, `covariate`, `mediator`, `baseline_mediator`, `baseline_outcome`) and name the unobserved factor in `indicators` as a three-element character vector of ordered-factor columns.
+
+Before invoking Stan, you can validate your data setup directly with `prepare_causal_sem_data()`:
 
 ```{r explicit}
-sim <- simulations$latent_covariate
+sim_cov <- simulations$latent_covariate
+
 prepared <- prepare_causal_sem_data(
-  data = sim$data, model = "latent_covariate", treatment = "x",
-  control = 0, treated = 1, outcome = "y", covariate = "xi",
-  indicators = list(xi = c("u1", "u2", "u3")), standardize = FALSE
+  data = sim_cov$data,
+  model = "latent_covariate",
+  treatment = "x",
+  control = 0,
+  treated = 1,
+  outcome = "y",
+  covariate = "xi",
+  indicators = list(xi = c("u1", "u2", "u3")),
+  standardize = FALSE
 )
+
 prepared$meta$n_group
 prepared$stan_data$K
 ```
+
+A few practical data checks happen automatically here:
+
+- All three indicator columns must be ordered factors (`ordered()`) with identical declared category levels across both groups (between 3 and 5 levels per item). It is fine if one group happens to have zero observations in an extreme category, as long as every declared category appears at least once in the combined sample.
+- Missing values and globally constant indicators are rejected explicitly rather than silently dropping rows.
+
+You can inspect which role arguments each model expects from the simulated `roles` metadata:
 
 ```{r roles}
 lapply(simulations, `[[`, "roles")
 ```
 
-## Causal Estimands and Target Population Weights
+## Interpreting Causal Estimands and Target Weights
 
-Let $w = (w_1, w_2)$ denote nonnegative target population weights summing to
-one (`target_weights = c(0.5, 0.5)` by default). All estimands are evaluated
-draw by draw from the joint posterior, preserving parameter covariance, and can
-be recomputed for alternative target weights without refitting:
+Because `dcvar_causal_sem()` allows regression slopes to differ between the control and treated groups, the treatment effect generally depends on the distribution of covariates (or mediators) in the target population you care about. Let $w = (w_1, w_2)$ be nonnegative weights summing to $1$ for the control and treated groups (`target_weights = c(0.5, 0.5)` by default, weighting both groups equally).
 
-- In `"latent_covariate"` and `"latent_outcome"`, with group regressions
-  $\mathbb{E}[Y \mid V, g] = \alpha_g + \beta_g V$ and group covariate means
-  $\mu_{v,g}$, the average treatment effect at $\bar{\mu}_v = \sum_g w_g \mu_{v,g}$
-  is $\mathrm{ATE} = (\alpha_2 - \alpha_1) + (\beta_2 - \beta_1)\bar{\mu}_v$,
-  and the interaction is $\beta_2 - \beta_1$. Passing `covariate_values`
-  additionally evaluates conditional treatment effects $(\alpha_2 - \alpha_1) + (\beta_2 - \beta_1) v$.
-- In `"latent_mediator"` and `"latent_mediator_baseline"`, with baseline vector
-  $Q = (M_{\mathrm{pre}}, Y_{\mathrm{pre}})^\top$, group means $\mu_{q,g}$,
-  mediator regression $\alpha_{m,g} + B_g^\top Q$, and outcome regression
-  $\alpha_{y,g} + D_g^\top Q + d_g M$, let $\bar{\mu}_q = \sum_g w_g \mu_{q,g}$
-  and $\bar{\mu}_m = \sum_g w_g (\alpha_{m,g} + B_g^\top \mu_{q,g})$. Evaluating
-  group-specific expected outcomes under the mediator regression at $\bar{\mu}_q$
-  versus holding $M$ at the pooled mean $\bar{\mu}_m$ yields $\mathrm{ATE}$,
-  the adjusted direct effect $\mathrm{ADE}$ (distinct from a natural direct
-  effect when slopes vary by group), and $\mathrm{AIE} = \mathrm{ATE} - \mathrm{ADE}$.
-  Causal interpretation requires the standard ignorability and measurement
-  invariance assumptions of the design.
+`causal_effects()` evaluates every estimand draw-by-draw across the joint posterior—preserving full parameter uncertainty and covariance—and lets you re-weight to a different target population (such as `c(0, 1)` for the treated group or `c(1, 0)` for the control group) without refitting the Stan model.
 
-```{r effects, eval=FALSE}
-fit <- fits$latent_covariate
-causal_effects(fit)
-causal_effects(fit, target_weights = c(0.7, 0.3))
-causal_effects(fit, covariate_values = c(-1, 0, 1))
+### Covariate and moderation models (`"latent_covariate"`, `"latent_outcome"`)
 
-effect_draws <- causal_effects(fit, summary = FALSE)
+Let $\mathbb{E}[Y \mid V, g] = \alpha_g + \beta_g V$ denote the group-specific regression of the outcome on the baseline covariate $V$, where $V$ has group means $\mu_{v,1}$ and $\mu_{v,2}$ and weighted target mean $\bar{\mu}_v = w_1 \mu_{v,1} + w_2 \mu_{v,2}$:
+
+- **Average treatment effect (`ATE`)**: $(\alpha_2 - \alpha_1) + (\beta_2 - \beta_1)\bar{\mu}_v$, the expected treatment contrast evaluated at the target population mean $\bar{\mu}_v$.
+- **Treatment-by-covariate interaction**: $\beta_2 - \beta_1$, measuring how much the treatment effect changes per unit increase in $V$.
+- **Conditional treatment effects**: $(\alpha_2 - \alpha_1) + (\beta_2 - \beta_1)v$ at specific user-requested `covariate_values` $v$ (for example, one standard deviation below and above the mean).
+
+### Mediation models (`"latent_mediator"`, `"latent_mediator_baseline"`)
+
+With baseline covariates $Q = (M_{\mathrm{pre}}, Y_{\mathrm{pre}})^\top$ having group means $\mu_{q,g}$, group-specific mediator regressions $\alpha_{m,g} + B_g^\top Q$, and outcome regressions $\alpha_{y,g} + D_g^\top Q + d_g M$:
+
+- Let $\bar{\mu}_q = \sum_g w_g \mu_{q,g}$ be the pooled baseline mean and $\bar{\mu}_m = \sum_g w_g (\alpha_{m,g} + B_g^\top \mu_{q,g})$ be the pooled expected mediator level.
+- **`ATE`** compares the treated and control expected outcomes at $\bar{\mu}_q$ when each group's mediator shifts according to its own treatment regime.
+- **Adjusted direct effect (`ADE`)** compares the two groups' outcome equations at $\bar{\mu}_q$ while holding the mediator fixed at the common reference level $\bar{\mu}_m$ (note that when mediator-outcome slopes $d_g$ differ by group, this adjusted direct effect differs from a cross-world natural direct effect).
+- **Average indirect effect (`AIE`)** is defined by decomposition as $\mathrm{AIE} = \mathrm{ATE} - \mathrm{ADE}$.
+
+As in any causal mediation analysis, interpreting `ADE` and `AIE` causally relies on the design's sequential ignorability assumptions alongside measurement invariance of the ordinal indicators.
+
+```{r effects, eval = FALSE}
+fit_cov <- fits$latent_covariate
+
+# Equal group weights (default), re-weighted target population, and conditional effects
+causal_effects(fit_cov)
+causal_effects(fit_cov, target_weights = c(0.7, 0.3))
+causal_effects(fit_cov, covariate_values = c(-1, 0, 1))
+
+# Extract full posterior draws for custom plots or hypothesis tests
+effect_draws <- causal_effects(fit_cov, summary = FALSE)
 posterior::as_draws_matrix(effect_draws)[1:4, ]
 ```
 
-## Priors, Sampling Geometry, and Predictive Checks
+## Prior Predictive Checks, Diagnostics, and Posterior Predictions
 
-Default priors assign normal distributions to intercepts, slopes, and free
-loadings, half-normal distributions to structural standard deviations,
-lognormal distributions to $\sigma_{u,2j}$, ordered normal priors to item
-thresholds, and an LKJ prior to the baseline correlation matrix (see
-`?prepare_causal_sem_data`). Prior predictive simulation via
-`parameter_prior = TRUE` facilitates prior calibration; note that extreme prior
-draws can yield globally constant indicators, which data preparation rejects
-and simulation-based calibration studies must record rather than silently
-discard:
+### Calibrating priors before fitting
+
+Default priors place normal distributions on intercepts, slopes, and free loadings, half-normal priors on structural residual standard deviations, lognormal priors on treated-group item scales $\sigma_{u,2j}$, ordered normal priors on thresholds, and an LKJ prior on baseline correlations (see `?prepare_causal_sem_data` for exact defaults).
+
+Setting `parameter_prior = TRUE` in `simulate_dcvar_causal_sem()` draws parameters from these priors first and then simulates data, making it easy to verify whether custom prior settings produce realistic category distributions before touching real outcome data:
 
 ```{r prior}
 prior_sim <- simulate_dcvar_causal_sem(
-  n = c(100, 100), model = "latent_outcome", parameter_prior = TRUE,
-  priors = list(beta_sd = 0.5), seed = 12
+  n = c(100, 100),
+  model = "latent_outcome",
+  parameter_prior = TRUE,
+  priors = list(beta_sd = 0.5),
+  seed = 12
 )
+
 lapply(prior_sim$data[c("u1", "u2", "u3")], table)
 ```
 
-In `"latent_covariate"`, `"latent_mediator"`, and `"latent_mediator_baseline"`,
-the Stan implementation analytically conditions the person factor $L_i$ on the
-continuous endogenous variables before applying the ordered probit likelihood
-(`fit$sampling$factor_parameterization`), improving HMC geometry without
-altering the joint posterior density.
+*(Note: under very diffuse prior settings, extreme draws can occasionally push all simulated responses into a single ordinal category; in simulation-based calibration experiments, such draws should be recorded rather than silently discarded.)*
 
-Always inspect `dcvar_diagnostics()` (including parameter and estimand $\hat{R}$,
-ESS, divergences, E-BFMI, and `incomplete_diagnostics`) prior to substantive
-interpretation. `predict()` generates posterior predictive replicates of
-outcomes (`type = "outcome"`), ordinal indicators (`type = "indicators"`,
-returning integer codes mapped to `fit$meta$levels`), and latent factors
-(`type = "latent"`) by drawing new person factors conditional on the observed
-design variables:
+### Sampler diagnostics and posterior predictive simulation
 
-```{r predictions, eval=FALSE}
-fit <- fits$latent_mediator
-dcvar_diagnostics(fit)
-predict(fit, type = "outcome", summary = TRUE)
-item_draws <- predict(fit, type = "indicators")
-latent_draws <- predict(fit, type = "latent")
+Internally, for `"latent_covariate"`, `"latent_mediator"`, and `"latent_mediator_baseline"`, Stan analytically conditions each person's latent factor $L_i$ on the observed continuous endogenous variables before evaluating the ordered probit likelihood (`fit$sampling$factor_parameterization`). That exact algebraic reformulation leaves the joint posterior unchanged while substantially improving HMC mixing.
+
+Even so, latent-variable ordinal models have nontrivial geometry, so always inspect `dcvar_diagnostics()`—checking split-$\hat{R}$, ESS, divergences, and E-BFMI across both model parameters and derived causal estimands—before interpreting results. Once satisfied, `predict()` lets you generate posterior predictive replicates of continuous outcomes (`type = "outcome"`), ordinal item responses (`type = "indicators"`), or latent factor scores (`type = "latent"`), integrating over new person-level factors:
+
+```{r predictions, eval = FALSE}
+fit_med <- fits$latent_mediator
+
+dcvar_diagnostics(fit_med)
+predict(fit_med, type = "outcome", summary = TRUE)
+
+item_draws   <- predict(fit_med, type = "indicators")
+latent_draws <- predict(fit_med, type = "latent")
 ```
 
-All four specifications assume Gaussian structural disturbances. Pointwise
-`loo()` is intentionally omitted because person-level leave-one-out
-cross-validation requires marginalizing over $L_i$ rather than summing
-factor-conditional indicator log-likelihoods.
+> **Why `loo()` is disabled on causal SEM fits:** Standard pointwise PSIS-LOO sums log-likelihood contributions conditional on each person's sampled latent factor $L_i$. For person-level cross-validation in latent-variable models, leaving out person $i$ requires integrating $L_i$ out of the likelihood rather than conditioning on it. Calling `loo()` on a `dcvar_causal_sem_fit` object therefore stops with an informative explanation rather than returning an invalid score; use posterior predictive checks via `predict()` to assess measurement and outcome fit instead.

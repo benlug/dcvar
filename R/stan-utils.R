@@ -37,7 +37,7 @@ dcvar_stan_path <- function(model = c("dcvar", "dcvar_tv", "dcvar_dynamic",
       cli_abort("Covariate DC-VAR Stan models currently support only the {.val gaussian} copula.")
     }
     file <- if (identical(model, "dcvar_covariate")) {
-      "dcvar_covariate_ncp.stan"
+      "dcvar_dynamic.stan"
     } else {
       "dcvar_covariate_nodrift.stan"
     }
@@ -74,9 +74,11 @@ dcvar_stan_path <- function(model = c("dcvar", "dcvar_tv", "dcvar_dynamic",
 
 #' Internal: should this call use the bundled dynamic engine?
 #' @noRd
-.uses_dynamic_stan_file <- function(stan_file, margins = "normal") {
-  is.null(stan_file) ||
-    .same_stan_file(stan_file, dcvar_stan_path("dcvar_dynamic", margins = margins))
+.uses_dynamic_stan_file <- function(stan_file, margins = "normal", is_tv = FALSE) {
+  if (is.null(stan_file)) {
+    return(isTRUE(is_tv) || !identical(margins, "gamma"))
+  }
+  .same_stan_file(stan_file, dcvar_stan_path("dcvar_dynamic", margins = margins))
 }
 
 #' Internal: was the bundled Markov-switching HMM engine explicitly requested?

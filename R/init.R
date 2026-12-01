@@ -6,16 +6,35 @@
 # zero-extent containers are never serialized to CmdStan.
 # ============================================================================
 
-#' Full mixed-margin parameter union for generic 1D margin engines
+#' Active mixed-margin parameter initializers for generic 1D margin engines
 #' @noRd
-.init_mixed_margin_union <- function(D) {
-  list(
-    sigma_eps = runif(D, 0.8, 1.2),
-    eta = rnorm(D, 0, 0.3),
-    omega = runif(D, 0.5, 1.5),
-    delta = runif(D, -0.3, 0.3),
-    shape_gam = runif(D, 0.5, 2.0)
-  )
+.init_mixed_margin_union <- function(D, margins = NULL) {
+  if (is.null(margins)) {
+    return(list(
+      sigma_eps = runif(D, 0.8, 1.2),
+      eta = rnorm(D, 0, 0.3),
+      omega = runif(D, 0.5, 1.5),
+      delta = runif(D, -0.3, 0.3),
+      shape_gam = runif(D, 0.5, 2.0)
+    ))
+  }
+
+  m <- rep(margins, length.out = D)
+  out <- list()
+  if (any(m == "normal")) {
+    out$sigma_eps <- runif(D, 0.8, 1.2)
+  }
+  if (any(m %in% c("exponential", "gamma"))) {
+    out$eta <- rnorm(D, 0, 0.3)
+  }
+  if (any(m == "skew_normal")) {
+    out$omega <- runif(D, 0.5, 1.5)
+    out$delta <- runif(D, -0.3, 0.3)
+  }
+  if (any(m == "gamma")) {
+    out$shape_gam <- runif(D, 0.5, 2.0)
+  }
+  out
 }
 
 
@@ -51,7 +70,7 @@
   )
 
   if (.is_mixed_margins(margins)) {
-    return(c(base, .init_mixed_margin_union(D)))
+    return(c(base, .init_mixed_margin_union(D, margins)))
   }
 
   switch(margins[[1L]],
@@ -99,7 +118,7 @@
       mu = rnorm(D, 0, 0.1),
       Phi = diag(0.25, D) + matrix(rnorm(D^2, 0, 0.05), D, D)
     ),
-    .init_mixed_margin_union(D),
+    .init_mixed_margin_union(D, margins),
     list(
       sigma_omega = runif(1, 0.05, 0.15),
       z_rho_init = rnorm(1, 0, 0.1),
@@ -209,7 +228,7 @@
     rho = runif(1, -0.3, 0.3)
   )
   if (.uses_sem_multilevel_mixed_engine("multilevel", margins)) {
-    return(c(base, .init_mixed_margin_union(D)))
+    return(c(base, .init_mixed_margin_union(D, margins)))
   }
   if (identical(margins[[1L]], "exponential")) {
     c(base, list(eta = rep(log(0.2), D)))
@@ -234,7 +253,7 @@
       z_phi = matrix(rnorm(N * 4, 0, 0.5), N, 4),
       rho = runif(1, -0.3, 0.3)
     ),
-    .init_mixed_margin_union(D)
+    .init_mixed_margin_union(D, margins)
   )
   if (n_phi_tv > 0L) {
     init$tau_phi_tv <- runif(n_phi_tv, 0.02, 0.08)
@@ -262,7 +281,7 @@
   )
 
   if (.uses_sem_multilevel_mixed_engine("sem", margins)) {
-    init <- c(init, .init_mixed_margin_union(2L))
+    init <- c(init, .init_mixed_margin_union(2L, margins))
   } else if (identical(margins[[1L]], "exponential")) {
     init$eta <- rnorm(2, 0, 0.2)
   } else {
@@ -291,7 +310,7 @@
       omega_raw = array(rnorm(n_eff, 0, 0.1), dim = n_eff),
       zeta = matrix(rnorm(T_obs * 2, 0, 0.5), T_obs, 2)
     ),
-    .init_mixed_margin_union(2L)
+    .init_mixed_margin_union(2L, margins)
   )
   if (n_phi_tv > 0L) {
     init$tau_phi <- runif(n_phi_tv, 0.02, 0.08)
@@ -337,7 +356,7 @@
   )
 
   if (.uses_sem_multilevel_mixed_engine("sem_naive", margins)) {
-    init <- c(init, .init_mixed_margin_union(2L))
+    init <- c(init, .init_mixed_margin_union(2L, margins))
   } else if (identical(margins[[1L]], "exponential")) {
     init$eta <- rep(log(0.2), 2)
   } else {

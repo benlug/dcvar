@@ -121,11 +121,18 @@ dcvar_constant <- function(data, vars,
   copula_label <- if (identical(copula, "gaussian")) "" else paste0(" [", copula, " copula]")
   cli_inform("Fitting constant copula model{margins_label}{copula_label} (n_time = {stan_data$n_time}, D = {stan_data$D})...")
 
-  target_stan_file <- stan_file %||% dcvar_stan_path("constant", margins = margins, copula = copula)
+  bundled_stan <- dcvar_stan_path("constant", margins = margins, copula = copula)
+  uses_bundled <- is.null(stan_file) || .same_stan_file(stan_file, bundled_stan)
+  target_stan_file <- stan_file %||% bundled_stan
+  exec_stan_data <- if (uses_bundled && !identical(margins, "gamma")) {
+    .as_constant_stan_data(stan_data, margins, skew_direction = skew_direction, copula = copula)
+  } else {
+    stan_data
+  }
   D <- stan_data$D
   sampled <- .execute_stan_fit(
     stan_file = target_stan_file,
-    stan_data = stan_data,
+    stan_data = exec_stan_data,
     backend = backend,
     chains = chains,
     iter_warmup = iter_warmup,

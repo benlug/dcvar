@@ -90,7 +90,7 @@ test_that("prepare_multilevel_data handles exponential margins", {
   )
   expect_equal(out$skew_direction, c(1, -1))
   expect_equal(attr(out, "margins"), "exponential")
-  expect_equal(.margin_stan_file("multilevel", "exponential"), "multilevel_EG.stan")
+  expect_equal(.margin_stan_file("multilevel", "exponential"), "multilevel_mixed.stan")
 })
 
 test_that("prepare_multilevel_data handles homogeneous skew_normal and gamma via mixed engine", {

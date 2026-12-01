@@ -106,8 +106,8 @@ test_that("prepare_sem_data builds row-mean scores for naive SEM", {
   expect_equal(out$y[, 1], rowMeans(df[, indicators[[1]]]))
   expect_equal(out$y[, 2], rowMeans(df[, indicators[[2]]]))
   expect_equal(attr(out, "method"), "naive")
-  expect_equal(.margin_stan_file("sem_naive", "normal"), "sem_naive_NG.stan")
-  expect_equal(.margin_stan_file("sem_naive", "exponential"), "sem_naive_EG.stan")
+  expect_equal(.margin_stan_file("sem_naive", "normal"), "sem_naive_mixed.stan")
+  expect_equal(.margin_stan_file("sem_naive", "exponential"), "sem_naive_mixed.stan")
 })
 
 test_that("SEM naive normal stub fit reports sigma and supports loo", {

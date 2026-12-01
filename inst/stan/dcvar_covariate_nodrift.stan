@@ -1,15 +1,15 @@
-// Covariate Dynamic Copula VAR Model without residual drift.
-// Gaussian innovations with Fisher-z correlation explained by observed
-// covariates only: zeta_i = beta_0 + x_{i+1}' beta.
+// Covariate Dynamic Copula VAR(1) Model without Residual Drift
+// Gaussian innovations with Fisher-z correlation explained by covariates only.
 
 functions {
 #include functions/gaussian_copula.stan
 #include functions/var_residuals.stan
+#include functions/margins.stan
 }
 
 data {
   int<lower=2> n_time;
-  int<lower=2, upper=2> D;  // copula code is hard-wired bivariate
+  int<lower=2, upper=2> D;
   matrix[n_time, D] Y;
 
   real<lower=0> sigma_mu_prior;
@@ -24,6 +24,8 @@ data {
 
 transformed data {
   int n_time_eff = n_time - 1;
+  array[2] int norm_fams = {1, 1};
+  vector[2] unit_skew = rep_vector(1, 2);
 }
 
 parameters {
@@ -37,14 +39,12 @@ parameters {
 
 transformed parameters {
   matrix[n_time_eff, D] eps = compute_var_residuals(Y, mu, Phi, n_time_eff, D);
-  matrix[n_time_eff, D] eps_std;
   vector[n_time_eff] z_rho;
   vector[n_time_eff] rho;
 
   for (t in 1:n_time_eff) {
     z_rho[t] = beta_0 + dot_product(to_vector(X[t + 1, ]), beta);
     rho[t] = tanh(z_rho[t]);
-    eps_std[t, ] = eps[t, ] ./ sigma_eps';
   }
 }
 
@@ -60,7 +60,7 @@ model {
     for (d in 1:D) {
       target += normal_lpdf(eps[t, d] | 0, sigma_eps[d]);
     }
-    target += gaussian_copula_z_lpdf(to_vector(eps_std[t, ]) | rho[t]);
+    target += gaussian_copula_z_lpdf(to_vector(eps[t, ] ./ sigma_eps') | rho[t]);
   }
 }
 
@@ -68,16 +68,18 @@ generated quantities {
   vector[n_time_eff] log_lik;
   matrix[n_time_eff, D] eps_rep;
 
-  for (t in 1:n_time_eff) {
-    log_lik[t] = 0;
-    for (d in 1:D) {
-      log_lik[t] += normal_lpdf(eps[t, d] | 0, sigma_eps[d]);
-    }
-    log_lik[t] += gaussian_copula_z_lpdf(to_vector(eps_std[t, ]) | rho[t]);
+  {
+    vector[0] empty_vec;
+    for (t in 1:n_time_eff) {
+      log_lik[t] = 0;
+      for (d in 1:D) {
+        log_lik[t] += normal_lpdf(eps[t, d] | 0, sigma_eps[d]);
+      }
+      log_lik[t] += gaussian_copula_z_lpdf(to_vector(eps[t, ] ./ sigma_eps') | rho[t]);
 
-    real z1_rep = std_normal_rng();
-    real z2_rep = rho[t] * z1_rep + sqrt(1 - square(rho[t])) * std_normal_rng();
-    eps_rep[t, 1] = z1_rep * sigma_eps[1];
-    eps_rep[t, 2] = z2_rep * sigma_eps[2];
+      eps_rep[t, ] = gaussian_copula_const_eps_rep_rng(
+        rho[t], D, norm_fams, unit_skew, sigma_eps, empty_vec, empty_vec
+      );
+    }
   }
 }

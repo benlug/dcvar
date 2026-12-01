@@ -1,13 +1,12 @@
-// Time-varying SEM Copula VAR(1) with fixed measurement model and mixed margins.
-//
-// The measurement model matches sem_mixed.stan. The latent VAR can carry
-// optional time-varying Phi coefficients and optional time-varying innovation
-// scales. TV SEM fits also use a Fisher-z random walk for the Gaussian copula
-// correlation on the transition time axis.
+// Time-Varying Fixed-Measurement SEM Gaussian-Copula VAR(1) Engine
+// Latent VAR(1) with Fisher-z random-walk correlation plus optional time-varying
+// Phi(t) coefficients and log-scale innovation SD walks sigma(t).
 
 functions {
 #include functions/gaussian_copula_uv.stan
+#include functions/var_residuals.stan
 #include functions/ncp_random_walk.stan
+#include functions/margins.stan
 #include functions/softplus.stan
 }
 
@@ -36,11 +35,16 @@ data {
 
 transformed data {
   int n_time_eff = n_time - 1;
-  real SQRT_2_OVER_PI = sqrt(2.0 / pi());
   int n_phi_tv = 0;
   for (k in 1:4) n_phi_tv += phi_tv_mask[k];
   int n_phi = tv_phi ? n_time_eff : 0;
   int n_sig = tv_sigma ? n_time_eff : 0;
+
+  int has_norm = (family[1] == 1 || family[2] == 1);
+  int has_exp  = (family[1] == 2 || family[2] == 2);
+  int has_sn   = (family[1] == 3 || family[2] == 3);
+  int has_gam  = (family[1] == 4 || family[2] == 4);
+  int has_eta  = (has_exp || has_gam);
 }
 
 parameters {
@@ -53,11 +57,11 @@ parameters {
 
   matrix[n_time, 2] zeta;
 
-  vector<lower=0>[2] sigma_eps;
-  vector[2] eta;
-  vector<lower=0>[2] omega;
-  vector<lower=-1, upper=1>[2] delta;
-  vector<lower=0>[2] shape_gam;
+  vector<lower=0>[has_norm ? 2 : 0] sigma_eps;
+  vector[has_eta ? 2 : 0] eta;
+  vector<lower=0>[has_sn ? 2 : 0] omega;
+  vector<lower=-1, upper=1>[has_sn ? 2 : 0] delta;
+  vector<lower=0>[has_gam ? 2 : 0] shape_gam;
 
   vector<lower=0>[n_phi_tv] tau_phi;
   matrix[n_phi, n_phi_tv] phi_raw;
@@ -72,7 +76,8 @@ transformed parameters {
   matrix[n_sig, 2] sigma_dev;
   matrix[n_time, 2] state;
 
-  vector[2] alpha = delta ./ sqrt(1 - square(delta));
+  vector[has_sn ? 2 : 0] alpha = sn_alpha_vec(delta);
+  vector[has_sn ? 2 : 0] xi = sn_xi_vec(omega, delta);
 
   for (t in 1:n_time_eff) rho[t] = 0.97 * tanh(z_rho[t]);
 
@@ -118,10 +123,10 @@ transformed parameters {
 
 model {
   real tiny = 1e-9;
-  vector[2] sigma_exp = rep_vector(0, 2);
-  vector[2] rate_exp = rep_vector(0, 2);
-  vector[2] mean_gam = rep_vector(0, 2);
-  vector[2] rate_gam = rep_vector(0, 2);
+  vector[2] sigma_exp_loc = rep_vector(1, 2);
+  vector[2] rate_exp_loc = rep_vector(1, 2);
+  vector[2] mean_gam_loc = rep_vector(1, 2);
+  vector[2] rate_gam_loc = rep_vector(1, 2);
 
   mu ~ normal(0, prior_mu_sd);
   to_vector(Phi) ~ normal(0, prior_phi_sd);
@@ -139,26 +144,26 @@ model {
   tau_sigma ~ exponential(1.0 / tau_sigma_prior);
   to_vector(sigma_raw) ~ std_normal();
 
-  for (i in 1:2) {
-    if (family[i] == 2 || family[i] == 4) {
-      if (tv_sigma == 1) {
-        eta[i] ~ normal(0, prior_sigma_sd);
-      } else {
-        real m = -skew_direction[i] * zeta[1, i];
-        for (t in 2:n_time) m = fmax(m, -skew_direction[i] * zeta[t, i]);
-        real lb = fmax(m, 0);
-        if (family[i] == 2) {
-          sigma_exp[i] = lb + exp(eta[i]) + tiny;
-          rate_exp[i] = 1.0 / sigma_exp[i];
-          target += lognormal_lpdf(sigma_exp[i] | 0, prior_sigma_sd) + eta[i];
+  if (has_eta) {
+    for (i in 1:2) {
+      if (family[i] == 2 || family[i] == 4) {
+        if (tv_sigma == 1) {
+          eta[i] ~ normal(0, prior_sigma_sd);
         } else {
-          mean_gam[i] = lb + exp(eta[i]) + tiny;
-          rate_gam[i] = shape_gam[i] / mean_gam[i];
-          target += lognormal_lpdf(mean_gam[i] | 0, prior_sigma_sd) + eta[i];
+          real lb = shifted_support_lb(zeta[, i], skew_direction[i], n_time);
+          if (family[i] == 2) {
+            sigma_exp_loc[i] = lb + exp(eta[i]) + tiny;
+            rate_exp_loc[i] = 1.0 / sigma_exp_loc[i];
+            target += lognormal_lpdf(sigma_exp_loc[i] | 0, prior_sigma_sd) + eta[i];
+          } else {
+            mean_gam_loc[i] = lb + exp(eta[i]) + tiny;
+            rate_gam_loc[i] = shape_gam[i] / mean_gam_loc[i];
+            target += lognormal_lpdf(mean_gam_loc[i] | 0, prior_sigma_sd) + eta[i];
+          }
         }
+      } else {
+        eta[i] ~ std_normal();
       }
-    } else {
-      eta[i] ~ std_normal();
     }
   }
 
@@ -166,45 +171,14 @@ model {
     int tt = t == 1 ? 1 : t - 1;
     vector[2] u_vec;
     for (i in 1:2) {
-      real dev = (tv_sigma == 1) ? sigma_dev[tt, i] : 0;
-      if (family[i] == 1) {
-        real s_t = sigma_eps[i] * exp(dev);
-        target += normal_lpdf(zeta[t, i] | 0, s_t);
-        u_vec[i] = Phi(zeta[t, i] / s_t);
-      } else if (family[i] == 2) {
-        if (tv_sigma == 1) {
-          real m_t = exp(eta[i] + dev);
-          real arg = m_t + skew_direction[i] * zeta[t, i];
-          real x_shifted = softplus_k(arg, barrier_k);
-          target += exponential_lpdf(x_shifted | 1.0 / m_t)
-                    + log_softplus_k_jac(arg, barrier_k);
-          u_vec[i] = exponential_cdf(x_shifted | 1.0 / m_t);
-        } else {
-          real x_shifted = sigma_exp[i] + skew_direction[i] * zeta[t, i];
-          target += exponential_lpdf(x_shifted | rate_exp[i]);
-          u_vec[i] = exponential_cdf(x_shifted | rate_exp[i]);
-        }
-        if (skew_direction[i] < 0) u_vec[i] = 1.0 - u_vec[i];
-      } else if (family[i] == 3) {
-        real omega_t = omega[i] * exp(dev);
-        real xi_t = -omega_t * (delta[i] * SQRT_2_OVER_PI);
-        target += skew_normal_lpdf(zeta[t, i] | xi_t, omega_t, alpha[i]);
-        u_vec[i] = skew_normal_cdf(zeta[t, i] | xi_t, omega_t, alpha[i]);
-      } else {
-        if (tv_sigma == 1) {
-          real m_t = exp(eta[i] + dev);
-          real arg = m_t + skew_direction[i] * zeta[t, i];
-          real x_shifted = softplus_k(arg, barrier_k);
-          target += gamma_lpdf(x_shifted | shape_gam[i], shape_gam[i] / m_t)
-                    + log_softplus_k_jac(arg, barrier_k);
-          u_vec[i] = gamma_cdf(x_shifted | shape_gam[i], shape_gam[i] / m_t);
-        } else {
-          real x_shifted = mean_gam[i] + skew_direction[i] * zeta[t, i];
-          target += gamma_lpdf(x_shifted | shape_gam[i], rate_gam[i]);
-          u_vec[i] = gamma_cdf(x_shifted | shape_gam[i], rate_gam[i]);
-        }
-        if (skew_direction[i] < 0) u_vec[i] = 1.0 - u_vec[i];
-      }
+      vector[2] m_eval = margin_tv_eval(
+        zeta[t, i], i, family[i], skew_direction[i],
+        tv_sigma, sigma_dev, tt, barrier_k,
+        sigma_eps, eta, sigma_exp_loc, rate_exp_loc,
+        xi, omega, delta, alpha, mean_gam_loc, shape_gam, rate_gam_loc
+      );
+      target += m_eval[1];
+      u_vec[i] = m_eval[2];
     }
     target += gaussian_copula_uv_lpdf(u_vec | rho[tt]);
   }
@@ -219,8 +193,8 @@ model {
 
 generated quantities {
   vector[n_time] log_lik;
-  vector[2] sigma_exp = rep_vector(0, 2);
-  vector[2] sigma_gam = rep_vector(0, 2);
+  vector[has_exp ? 2 : 0] sigma_exp = rep_vector(0, has_exp ? 2 : 0);
+  vector[has_gam ? 2 : 0] sigma_gam = rep_vector(0, has_gam ? 2 : 0);
   matrix[n_phi, 4] phi_t;
   matrix[n_sig, 2] sigma_t;
   vector[tv_phi ? n_time_eff : 1] spectral_radius;
@@ -228,9 +202,10 @@ generated quantities {
 
   {
     real tiny = 1e-9;
-    vector[2] rate_exp = rep_vector(0, 2);
-    vector[2] mean_gam = rep_vector(0, 2);
-    vector[2] rate_gam = rep_vector(0, 2);
+    vector[2] sigma_exp_loc = rep_vector(1, 2);
+    vector[2] rate_exp_loc = rep_vector(1, 2);
+    vector[2] mean_gam_loc = rep_vector(1, 2);
+    vector[2] rate_gam_loc = rep_vector(1, 2);
 
     for (i in 1:2) {
       if (family[i] == 2 || family[i] == 4) {
@@ -242,16 +217,15 @@ generated quantities {
             sigma_gam[i] = m_base / sqrt(shape_gam[i]);
           }
         } else {
-          real m = -skew_direction[i] * zeta[1, i];
-          for (t in 2:n_time) m = fmax(m, -skew_direction[i] * zeta[t, i]);
-          real lb = fmax(m, 0);
+          real lb = shifted_support_lb(zeta[, i], skew_direction[i], n_time);
           if (family[i] == 2) {
-            sigma_exp[i] = lb + exp(eta[i]) + tiny;
-            rate_exp[i] = 1.0 / sigma_exp[i];
+            sigma_exp_loc[i] = lb + exp(eta[i]) + tiny;
+            rate_exp_loc[i] = 1.0 / sigma_exp_loc[i];
+            sigma_exp[i] = sigma_exp_loc[i];
           } else {
-            mean_gam[i] = lb + exp(eta[i]) + tiny;
-            sigma_gam[i] = mean_gam[i] / sqrt(shape_gam[i]);
-            rate_gam[i] = shape_gam[i] / mean_gam[i];
+            mean_gam_loc[i] = lb + exp(eta[i]) + tiny;
+            rate_gam_loc[i] = shape_gam[i] / mean_gam_loc[i];
+            sigma_gam[i] = mean_gam_loc[i] / sqrt(shape_gam[i]);
           }
         }
       }
@@ -263,27 +237,15 @@ generated quantities {
         phi_t[t, 2] = Phi[1, 2] + phi_dev[t, 2];
         phi_t[t, 3] = Phi[2, 1] + phi_dev[t, 3];
         phi_t[t, 4] = Phi[2, 2] + phi_dev[t, 4];
-        real tr = phi_t[t, 1] + phi_t[t, 4];
-        real det_phi = phi_t[t, 1] * phi_t[t, 4] - phi_t[t, 2] * phi_t[t, 3];
-        real disc = square(tr) - 4 * det_phi;
-        if (disc >= 0) {
-          real sqrt_disc = sqrt(disc);
-          spectral_radius[t] = fmax(abs(0.5 * (tr + sqrt_disc)), abs(0.5 * (tr - sqrt_disc)));
-        } else {
-          spectral_radius[t] = sqrt(abs(det_phi));
-        }
+        spectral_radius[t] = spectral_radius_2x2(
+          phi_t[t, 1], phi_t[t, 2], phi_t[t, 3], phi_t[t, 4]
+        );
         if (spectral_radius[t] >= 1.0) n_nonstationary += 1;
       }
     } else {
-      real tr = Phi[1, 1] + Phi[2, 2];
-      real det_phi = Phi[1, 1] * Phi[2, 2] - Phi[1, 2] * Phi[2, 1];
-      real disc = square(tr) - 4 * det_phi;
-      if (disc >= 0) {
-        real sqrt_disc = sqrt(disc);
-        spectral_radius[1] = fmax(abs(0.5 * (tr + sqrt_disc)), abs(0.5 * (tr - sqrt_disc)));
-      } else {
-        spectral_radius[1] = sqrt(abs(det_phi));
-      }
+      spectral_radius[1] = spectral_radius_2x2(
+        Phi[1, 1], Phi[1, 2], Phi[2, 1], Phi[2, 2]
+      );
       if (spectral_radius[1] >= 1.0) n_nonstationary = 1;
     }
 
@@ -309,45 +271,14 @@ generated quantities {
       vector[2] u_vec;
       log_lik[t] = 0;
       for (i in 1:2) {
-        real dev = (tv_sigma == 1) ? sigma_dev[tt, i] : 0;
-        if (family[i] == 1) {
-          real s_t = sigma_eps[i] * exp(dev);
-          log_lik[t] += normal_lpdf(zeta[t, i] | 0, s_t);
-          u_vec[i] = Phi(zeta[t, i] / s_t);
-        } else if (family[i] == 2) {
-          if (tv_sigma == 1) {
-            real m_t = exp(eta[i] + dev);
-            real arg = m_t + skew_direction[i] * zeta[t, i];
-            real x_shifted = softplus_k(arg, barrier_k);
-            log_lik[t] += exponential_lpdf(x_shifted | 1.0 / m_t)
-                          + log_softplus_k_jac(arg, barrier_k);
-            u_vec[i] = exponential_cdf(x_shifted | 1.0 / m_t);
-          } else {
-            real x_shifted = sigma_exp[i] + skew_direction[i] * zeta[t, i];
-            log_lik[t] += exponential_lpdf(x_shifted | rate_exp[i]);
-            u_vec[i] = exponential_cdf(x_shifted | rate_exp[i]);
-          }
-          if (skew_direction[i] < 0) u_vec[i] = 1.0 - u_vec[i];
-        } else if (family[i] == 3) {
-          real omega_ti = omega[i] * exp(dev);
-          real xi_ti = -omega_ti * (delta[i] * SQRT_2_OVER_PI);
-          log_lik[t] += skew_normal_lpdf(zeta[t, i] | xi_ti, omega_ti, alpha[i]);
-          u_vec[i] = skew_normal_cdf(zeta[t, i] | xi_ti, omega_ti, alpha[i]);
-        } else {
-          if (tv_sigma == 1) {
-            real m_t = exp(eta[i] + dev);
-            real arg = m_t + skew_direction[i] * zeta[t, i];
-            real x_shifted = softplus_k(arg, barrier_k);
-            log_lik[t] += gamma_lpdf(x_shifted | shape_gam[i], shape_gam[i] / m_t)
-                          + log_softplus_k_jac(arg, barrier_k);
-            u_vec[i] = gamma_cdf(x_shifted | shape_gam[i], shape_gam[i] / m_t);
-          } else {
-            real x_shifted = mean_gam[i] + skew_direction[i] * zeta[t, i];
-            log_lik[t] += gamma_lpdf(x_shifted | shape_gam[i], rate_gam[i]);
-            u_vec[i] = gamma_cdf(x_shifted | shape_gam[i], rate_gam[i]);
-          }
-          if (skew_direction[i] < 0) u_vec[i] = 1.0 - u_vec[i];
-        }
+        vector[2] m_eval = margin_tv_eval(
+          zeta[t, i], i, family[i], skew_direction[i],
+          tv_sigma, sigma_dev, tt, barrier_k,
+          sigma_eps, eta, sigma_exp_loc, rate_exp_loc,
+          xi, omega, delta, alpha, mean_gam_loc, shape_gam, rate_gam_loc
+        );
+        log_lik[t] += m_eval[1];
+        u_vec[i] = m_eval[2];
       }
       log_lik[t] += gaussian_copula_uv_lpdf(u_vec | rho[tt]);
       for (j in 1:J) {

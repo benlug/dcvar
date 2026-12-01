@@ -8,19 +8,19 @@ test_that("dcvar_stan_path returns valid file paths", {
 
   sem_exp <- dcvar_stan_path("sem", margins = "exponential")
   expect_true(file.exists(sem_exp))
-  expect_match(basename(sem_exp), "^sem_EG\\.stan$")
+  expect_match(basename(sem_exp), "^sem_mixed\\.stan$")
 
   clayton_constant <- dcvar_stan_path("constant", copula = "clayton")
   expect_true(file.exists(clayton_constant))
-  expect_match(basename(clayton_constant), "^constant_NCl\\.stan$")
+  expect_match(basename(clayton_constant), "^constant_mixed_clayton\\.stan$")
 
   ml_exp <- dcvar_stan_path("multilevel", margins = "exponential")
   expect_true(file.exists(ml_exp))
-  expect_match(basename(ml_exp), "^multilevel_EG\\.stan$")
+  expect_match(basename(ml_exp), "^multilevel_mixed\\.stan$")
 
   sem_naive <- dcvar_stan_path("sem_naive")
   expect_true(file.exists(sem_naive))
-  expect_match(basename(sem_naive), "^sem_naive_NG\\.stan$")
+  expect_match(basename(sem_naive), "^sem_naive_mixed\\.stan$")
 })
 
 test_that("dcvar_stan_path rejects invalid model names", {
@@ -141,6 +141,20 @@ test_that(".fit_summary() assigns stable names to unnamed summary functions", {
   )
 
   expect_true(all(c("variable", "mean", "sd", "q2.5", "q97.5") %in% names(summ)))
+})
+
+test_that("all bundled top-level Stan files translate via rstan::stanc", {
+  skip_on_cran()
+  skip_if_not_installed("rstan")
+
+  stan_dir <- system.file("stan", package = "dcvar")
+  stan_files <- sort(list.files(stan_dir, pattern = "\\.stan$", full.names = TRUE))
+  expect_gte(length(stan_files), 1L)
+
+  for (stan_file in stan_files) {
+    res <- rstan::stanc(file = stan_file, isystem = stan_dir)
+    expect_true(isTRUE(res$status), info = basename(stan_file))
+  }
 })
 
 test_that("all bundled top-level Stan files translate successfully", {

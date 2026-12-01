@@ -10,8 +10,8 @@ test_that("the switching engine is reachable and the public HMM path is unchange
   expect_true(file.exists(sw_path))
   expect_match(sw_path, "hmm_switching\\.stan$")
 
-  # The public default HMM path is the legacy file; the engine is internal.
-  expect_match(dcvar_stan_path("hmm"), "hmm_copula_model\\.stan$")
+  # Non-switching HMM routes to the unified non-switching HMM engine.
+  expect_match(dcvar_stan_path("hmm"), "hmm_mixed\\.stan$")
   expect_identical(.margin_stan_file("hmm_switching", "normal"), "hmm_switching.stan")
 
   # The switching predicate only recognises the bundled engine file (not NULL).

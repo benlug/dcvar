@@ -1,0 +1,73 @@
+on:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+name: pkgdown
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pkgdown-pages
+  cancel-in-progress: true
+
+jobs:
+  pkgdown:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      DCVAR_EVAL_VIGNETTES: "false"
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: r-lib/actions/setup-pandoc@v2
+
+      - uses: quarto-dev/quarto-actions/setup@v2
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      # Pin CRAN StanHeaders/rstan versions for consistency with R-CMD-check.yaml
+      # (DESCRIPTION's Additional_repositories exposes higher-versioned r-universe
+      # dev builds that fail against CRAN's RcppEigen on Linux).
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          dependencies: 'NA'
+          extra-packages: |
+            any::BH
+            cran::RcppEigen
+            StanHeaders@2.32.10
+            rstan@2.32.7
+            any::pkgdown
+            any::quarto
+            any::knitr
+            any::rmarkdown
+            any::tibble
+            any::sn
+            local::.
+
+      - name: Build site
+        run: pkgdown::build_site_github_pages(new_process = FALSE, install = FALSE, examples = FALSE)
+        shell: Rscript {0}
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v6
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

@@ -31,6 +31,9 @@ WARMUP    <- 500
 SAMPLING  <- 500
 SEED      <- 42
 N_TIME_DEMO    <- 80
+has_stan <- isTRUE(requireNamespace("rstan", quietly = TRUE)) ||
+  isTRUE(requireNamespace("cmdstanr", quietly = TRUE))
+eval_fits <- identical(Sys.getenv("DCVAR_EVAL_VIGNETTES"), "true") && has_stan
 ```
 
 Chain count, warmup, and post-warmup iterations below are set to minimal
@@ -165,6 +168,13 @@ str(sim_sem, max.level = 1)
 head(sim_sem$data)
 ```
 
+
+```{r}
+#| label: gate-mcmc-chunks
+#| include: false
+#| cache: false
+knitr::opts_chunk$set(eval = eval_fits)
+```
 
 ## 3. Dynamic Copula VAR(1) under Normal Margins
 

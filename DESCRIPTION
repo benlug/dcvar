@@ -16,7 +16,7 @@ Description: Fits Bayesian copula vector autoregressive models for bivariate
     <doi:10.18637/jss.v076.i01> and Vehtari, Gelman and Gabry (2017)
     <doi:10.1007/s11222-016-9696-4>.
 License: GPL (>= 3)
-URL: https://github.com/benlug/dcvar
+URL: https://github.com/benlug/dcvar, https://benlug.github.io/dcvar/
 BugReports: https://github.com/benlug/dcvar/issues
 Encoding: UTF-8
 Language: en-US

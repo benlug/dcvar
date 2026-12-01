@@ -13,44 +13,61 @@ eval_fits <- identical(Sys.getenv("DCVAR_EVAL_VIGNETTES"), "true") && has_stan
 knitr::opts_chunk$set(
   collapse = TRUE,
   comment = "#>",
+  fig.width = 7,
+  fig.height = 4.2,
   eval = eval_fits
 )
 ```
 
-`dcvar` estimates Bayesian copula vector autoregressive models of order one for
-bivariate time series. Each specification decomposes the joint innovation
-density into univariate marginal distributions and a copula governing
-contemporaneous dependence. This vignette introduces the baseline dynamic
-copula VAR(1) workflow from data simulation through posterior extraction,
-residual diagnostics, and approximate leave-one-out cross-validation.
+## Introduction
 
-## Installation
+When we observe two variables repeatedly over time—for instance, two affect dimensions in an intensive longitudinal study, symptom pairs during treatment, or coupled economic indicators—we usually want to separate two mechanisms:
 
-`rstan` serves as the default Hamiltonian Monte Carlo backend; `cmdstanr` is
-supported as an optional alternative:
+1. **Lagged dynamics**: how strongly yesterday's values predict today's values within and across series.
+2. **Contemporaneous dependence**: how strongly the unexplained shocks (innovations) of the two series move together at the same time point.
+
+A standard vector autoregression of order one, VAR(1), treats both mechanisms as constant over the entire observation window and assumes multivariate normal innovations. In many empirical time series, however, the strength of contemporaneous coupling changes gradually over time—for example, two symptoms may decouple over the course of an intervention—and innovation distributions can be skewed rather than symmetric.
+
+The **dcvar** package addresses both points in a Bayesian framework estimated with Stan. By combining a VAR(1) mean structure with a copula representation of the innovations, `dcvar()` lets the contemporaneous correlation $\rho_t$ evolve smoothly over time while keeping marginal distributions flexible. This article walks through a complete analysis of a single bivariate series: simulating data with known time-varying coupling, fitting the dynamic copula VAR(1) model, checking MCMC diagnostics, inspecting posterior trajectories and predictions, and comparing the dynamic fit against a constant-correlation benchmark.
+
+## Setup and Model Precompilation
+
+`dcvar` uses **rstan** out of the box and also supports **cmdstanr** (`backend = "cmdstanr"`) if you have CmdStan installed:
 
 ```{r install, eval = FALSE}
 install.packages("dcvar")
 
-# Development version
-remotes::install_github("benlug/dcvar")
-
-# Optional CmdStan backend
-install.packages("cmdstanr", repos = c("https://stan-dev.r-universe.dev", getOption("repos")))
+# Optional: CmdStanR backend
+install.packages(
+  "cmdstanr",
+  repos = c("https://stan-dev.r-universe.dev", getOption("repos"))
+)
 cmdstanr::install_cmdstan()
 ```
 
-## Simulating a Bivariate VAR(1) Process
+Because Stan translates models to C++ on first use, compiling a model takes roughly 20–40 seconds the first time you fit it. By default, compiled models are cached in `tempdir()` for the current R session. For interactive work, you can point `dcvar` to a persistent user cache directory once so compiled models are reused automatically across R sessions:
 
-Under the normal-margin Gaussian-copula specification, observations follow
-$$y_t = \mu + \Phi (y_{t-1} - \mu) + \varepsilon_t, \qquad t = 2, \ldots, T,$$
-where $\varepsilon_{it} \sim \mathrm{N}(0, \sigma_i^2)$ marginally and the
-standardized innovations are coupled through a Gaussian copula with
-time-varying correlation $\rho_t = \tanh(z_t)$. Below we generate $T = 150$
-observations with linearly decreasing dependence:
+```{r precompile, eval = FALSE}
+library(dcvar)
+
+# Optional: persist compiled Stan models across R sessions
+dcvar_cache_dir(persist = TRUE)
+dcvar_compile("dcvar")
+```
+
+## Simulating a Bivariate Time Series
+
+To see how the model behaves when we know the data-generating process, we start with a synthetic bivariate series $y_t = (y_{1t}, y_{2t})^\top$ observed across $T = 150$ time points. Under normal margins and a Gaussian copula, the VAR(1) model is
+$$
+y_t = \mu + \Phi (y_{t-1} - \mu) + \varepsilon_t, \qquad t = 2, \ldots, T,
+$$
+where $\mu$ is the vector of unconditional means, $\Phi$ is the $2 \times 2$ matrix of autoregressive and cross-lagged slopes, and each innovation $\varepsilon_{it} \sim \mathrm{Normal}(0, \sigma_i^2)$ has its own marginal standard deviation. At each transition $t$, the standardized innovations are coupled by a Gaussian copula with correlation $\rho_t \in (-1, 1)$.
+
+Below we construct a linearly decreasing correlation trajectory that starts at $\rho_2 = 0.70$ and declines to $\rho_{150} = 0.30$, then simulate a realization with `simulate_dcvar()`:
 
 ```{r simulate, eval = TRUE}
 library(dcvar)
+library(ggplot2)
 
 rho_true <- rho_decreasing(n_time = 150, rho_start = 0.7, rho_end = 0.3)
 
@@ -63,10 +80,35 @@ sim <- simulate_dcvar(
 head(sim$Y_df)
 ```
 
-## Posterior Estimation
+Before fitting any model, it is good practice to plot the raw series. Notice how `y1` and `y2` co-move tightly in the first third of the observation window and fluctuate much more independently toward the end, even though their marginal variance stays roughly stable:
 
-`dcvar()` standardizes both series prior to sampling by default
-(`standardize = TRUE`) and models $z_t$ as a non-centered Gaussian random walk:
+```{r plot-raw, eval = TRUE, fig.alt = "Line plot of two simulated time series y1 and y2 over 150 time points, co-moving closely at the start and diverging toward the end."}
+df_long <- rbind(
+  data.frame(time = sim$Y_df$time, series = "y1", value = sim$Y_df$y1),
+  data.frame(time = sim$Y_df$time, series = "y2", value = sim$Y_df$y2)
+)
+
+ggplot(df_long, aes(x = time, y = value, color = series)) +
+  geom_line(linewidth = 0.6, alpha = 0.9) +
+  scale_color_manual(values = c(y1 = "#1b4965", y2 = "#ca6702")) +
+  labs(
+    x = "Time",
+    y = "Observed value",
+    color = NULL,
+    title = "Simulated bivariate VAR(1) with weakening contemporaneous coupling"
+  ) +
+  theme_minimal()
+```
+
+## Fitting the Dynamic Copula VAR(1) Model
+
+In `dcvar()`, time-varying dependence is modeled on the unconstrained Fisher-$z$ scale, $z_t = \operatorname{atanh}(\rho_t)$, using a Gaussian random walk:
+$$
+z_t = z_{t-1} + \omega_t, \qquad \omega_t \sim \mathrm{Normal}(0, \sigma_\omega^2), \qquad \rho_t = \tanh(z_t).
+$$
+The hyperparameter $\sigma_\omega$ controls how rapidly $\rho_t$ is allowed to move from one time point to the next. Small values of $\sigma_\omega$ pull the trajectory toward a nearly constant correlation, whereas larger values accommodate steeper shifts. Internally, `dcvar` uses a non-centered parameterization of the random-walk innovations $\omega_t$, which avoids the funnel geometry that would otherwise arise when $\sigma_\omega$ is close to zero.
+
+By default, `dcvar()` also standardizes both variables prior to estimation (`standardize = TRUE`). Working on a unit scale keeps the default weakly informative priors well calibrated regardless of the original measurement units, while leaving correlation parameters invariant:
 
 ```{r fit}
 fit <- dcvar(
@@ -79,66 +121,96 @@ fit <- dcvar(
 )
 ```
 
-## Posterior Summaries and Diagnostics
+## Checking Sampler Diagnostics First
 
-Standard S3 methods and dedicated extractors return parameter estimates,
-credible intervals, and HMC convergence diagnostics (split-$\hat{R}$, bulk and
-tail effective sample sizes, divergent transitions, and E-BFMI):
+Before interpreting posterior means or credible intervals, we check whether Stan's Hamiltonian Monte Carlo sampler explored the posterior distribution reliably. `dcvar_diagnostics()` summarizes the key HMC diagnostics across all sampled model parameters:
 
-```{r inspect}
+```{r diagnostics}
+dcvar_diagnostics(fit)
+plot(fit, type = "diagnostics")
+```
+
+In an applied analysis we look for four things here:
+
+- **Zero divergent transitions**: divergences indicate regions of high posterior curvature where HMC trajectories departed from the true energy surface, which can bias posterior summaries.
+- **Split-$\hat{R}$ close to 1** (typically $< 1.01$): confirms that independent chains have mixed to the same target distribution.
+- **Adequate bulk and tail effective sample sizes (ESS)**: ensures stable posterior means and credible interval endpoints ($2.5\%$ and $97.5\%$ quantiles).
+- **Healthy E-BFMI** (above $0.2$): rules out slow random-walk exploration across energy levels.
+
+## Inspecting Parameter Estimates and the $\rho_t$ Trajectory
+
+Once diagnostics look clean, `print()` and `summary()` give a structured overview of the fitted VAR(1) parameters (intercepts $\mu$, autoregressive and cross-lagged slopes $\Phi$, innovation standard deviations $\sigma_\varepsilon$, and random-walk volatility $\sigma_\omega$), while `coef()` returns posterior means in compact list form:
+
+```{r summaries}
 print(fit)
 summary(fit)
 coef(fit)
+```
 
+To examine the time-varying correlation itself, `rho_trajectory()` extracts the posterior mean, median, and credible intervals of $\rho_t$ at every transition $t = 2, \ldots, T$, and `plot_rho()` visualizes the trajectory with uncertainty bands. Because we simulated the data, we can overlay the true path directly:
+
+```{r rho-trajectory}
 rho_df <- rho_trajectory(fit)
 head(rho_df)
 
-dcvar_diagnostics(fit)
+plot_rho(fit, true_rho = sim$true_params$rho)
+plot_phi(fit)
 ```
 
-`as.data.frame()` exports the full parameter summary table, while
-`interpret_rho_trajectory()` summarizes the magnitude and direction of the
-estimated dependence path:
+If you need a tidy table of all scalar parameter summaries for downstream reporting, `as.data.frame()` exports them as a standard data frame, and `interpret_rho_trajectory()` provides a brief verbal summary of the overall level, range, and direction of change in $\rho_t$:
 
-```{r as-data-frame}
+```{r tidy-export}
 param_df <- as.data.frame(fit)
 head(param_df)
 
 interpret_rho_trajectory(fit)
 ```
 
-## One-Step-Ahead Fitted and Predicted Values
+## Residual Checks and One-Step-Ahead Predictions
 
-`fitted()` evaluates the conditional mean $\hat{y}_t = \mu + \Phi (y_{t-1} - \mu)$
-across draws, whereas `predict()` adds marginal prediction intervals for
-normal-margin specifications (on the standardized `"link"` scale by default, or
-on the original `"response"` scale):
+A natural follow-up question is whether the assumed marginal distributions and VAR(1) lag structure actually describe the observed data well. `dcvar` provides two complementary checks:
 
-```{r fitted-predict}
-fit_df <- fitted(fit)
+1. **Posterior predictive checks (`plot_ppc()`)**: simulates replicated innovations from the posterior predictive distribution and overlays their marginal densities and temporal autocorrelation against the observed residuals. If the model is well specified, the observed curve should sit comfortably inside the cloud of posterior predictive draws.
+2. **Probability integral transform checks (`pit_test()`, `plot_pit()`)**: evaluates the empirical marginal CDF at the posterior-mean residuals. Under a well-calibrated marginal model, these PIT values should be approximately $\mathrm{Uniform}(0, 1)$.
+
+```{r ppc-pit}
+plot_ppc(fit)
+pit_test(fit)
+plot_pit(fit)
+```
+
+For forecasting and in-sample fit assessment, `fitted()` computes posterior summaries of the one-step-ahead conditional mean $\hat{y}_t = \mu + \Phi(y_{t-1} - \mu)$, whereas `predict()` incorporates marginal innovation uncertainty to form prediction intervals. Passing `type = "response"` maps predictions back from the internal standardized scale to the original units of `sim$Y_df`:
+
+```{r predict}
+fit_df <- fitted(fit, type = "response")
 head(fit_df)
 
 pred_df <- predict(fit, type = "response", ci_level = 0.90)
 head(pred_df)
 ```
 
-## Visualization and Model Comparison
+## Does Time-Varying Dependence Improve Predictive Fit?
 
-Plotting functions display the posterior correlation trajectory, the VAR(1)
-slope matrix, sampler diagnostics, and posterior predictive density overlays:
-
-```{r plot}
-plot_rho(fit, true_rho = sim$true_params$rho)
-plot_phi(fit)
-plot(fit, type = "diagnostics")
-plot_ppc(fit)
-```
-
-To assess whether time-varying dependence improves out-of-sample predictive
-fit over a time-invariant specification, `dcvar_compare()` computes Pareto-smoothed
-importance sampling leave-one-out cross-validation (`loo`) differences:
+Estimating a latent random walk adds flexibility, so we should ask whether the data actually warrant time-varying coupling over a simpler constant-correlation VAR(1). We can fit the time-invariant counterpart with `dcvar_constant()` and compare both models via Pareto-smoothed importance sampling leave-one-out cross-validation (`PSIS-LOO`, using the **loo** package under the hood):
 
 ```{r compare}
-fit_constant <- dcvar_constant(sim$Y_df, vars = c("y1", "y2"), seed = 123)
+fit_constant <- dcvar_constant(
+  data = sim$Y_df,
+  vars = c("y1", "y2"),
+  chains = 4,
+  iter_warmup = 1000,
+  iter_sampling = 2000,
+  seed = 123
+)
+
 dcvar_compare(dcvar = fit, constant = fit_constant)
 ```
+
+`dcvar_compare()` ranks the candidate models from highest to lowest expected log pointwise predictive density (`elpd_loo`) and reports the difference (`elpd_diff`) along with its standard error (`se_diff`). When `elpd_diff` is several times larger than `se_diff` in favor of `dcvar`, the time-invariant model misses meaningful temporal variation in how the two series co-move.
+
+## Where to Go Next
+
+- **[Comparing Copula VAR Models](model-comparison.html)** explores discrete regime switching (`dcvar_hmm()`), covariate-driven correlation (`dcvar_covariate()`), skewed and mixed margins, and time-varying VAR slopes and scales.
+- **[Simulation Study Tools](simulation-tools.html)** shows how to design Monte Carlo parameter recovery experiments and inspect Stan data lists prior to sampling.
+- **[Bayesian Causal SEM with Ordinal Indicators](causal-sem.html)** introduces cross-sectional two-group latent-variable models for estimating direct, indirect, and conditional treatment effects.
+- **[End-to-End Walkthrough](dcvar-walkthrough.html)** provides a side-by-side tour of every model class, including multilevel panels (`dcvar_multilevel()`) and latent measurement time series (`dcvar_sem()`).

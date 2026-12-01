@@ -13,49 +13,46 @@ eval_fits <- identical(Sys.getenv("DCVAR_EVAL_VIGNETTES"), "true") && has_stan
 knitr::opts_chunk$set(
   collapse = TRUE,
   comment = "#>",
+  fig.width = 7,
+  fig.height = 4.2,
   eval = eval_fits
 )
 ```
 
-## Likelihood Decomposition
+## Introduction
 
-All time-series specifications in `dcvar` separate univariate conditional
-dynamics from contemporaneous cross-series association via Sklar's theorem. For
-a bivariate series $y_t = (y_{1t}, y_{2t})^\top$, the conditional mean follows
-a first-order vector autoregression,
-$$\mu_t = \mu + \Phi (y_{t-1} - \mu), \qquad \varepsilon_t = y_t - \mu_t,$$
-with marginal distribution functions $u_{it} = F_i(\varepsilon_{it}; \theta_i)$
-and densities $f_i(\varepsilon_{it}; \theta_i)$ for $i \in \{1, 2\}$. Under a
-Gaussian copula with correlation $\rho_t \in (-1, 1)$ and normal scores
-$z_{it} = \Phi^{-1}(u_{it})$, the log-likelihood contribution at time $t \ge 2$
-is
-$$\ell_t = \sum_{i=1}^{2} \log f_i(\varepsilon_{it}; \theta_i) - \frac{1}{2}\log(1 - \rho_t^2) - \frac{\rho_t^2 (z_{1t}^2 + z_{2t}^2) - 2\rho_t z_{1t} z_{2t}}{2(1 - \rho_t^2)}.$$
+Saying that cross-series dependence "changes over time" is only the starting point of a modeling analysis. In practice, dependence can change in qualitatively different ways: two processes might drift apart gradually over months, jump abruptly between a calm baseline state and an acute crisis state, or fluctuate in step with an observed external variable such as stress or market volatility. At the same time, innovations in real-world data are often skewed or bounded rather than Gaussian.
 
-The single-level model classes differ in how $\rho_t$ (and optionally $\mu$,
-$\Phi$, and the marginal scales) evolves across $t$:
+This article explains how **dcvar** represents these alternatives within a unified copula VAR(1) framework, how to extend the model to skewed margins and time-varying autoregressive dynamics, and how to compare competing dependence structures carefully using predictive criteria and state inference.
 
-1. `dcvar()` specifies a Gaussian random walk on the Fisher $z$ scale,
-   $\operatorname{atanh}(\rho_t) = \operatorname{atanh}(\rho_{t-1}) + \omega_t$
-   with $\omega_t \sim \mathrm{N}(0, \sigma_\omega^2)$, capturing smooth drift.
-2. `dcvar_hmm()` specifies a discrete $K$-state Markov chain $s_t \in \{1, \ldots, K\}$
-   with transition matrix $A$ and ordered state correlations
-   $\rho^{(1)} < \cdots < \rho^{(K)}$ (to prevent label switching), marginalized
-   exactly via the forward algorithm.
-3. `dcvar_constant()` restricts $\rho_t = \rho$ across all $t$, using either a
-   Gaussian or a Clayton copula.
-4. `dcvar_covariate()` models $\operatorname{atanh}(\rho_t) = \beta_0 + x_t^\top \beta + \eta_t$,
-   combining observed covariates with optional random-walk residual drift $\eta_t$.
+## How Copula VAR(1) Models Separate Margins from Dependence
 
-## Heterogeneous Marginal Families
+Every time-series model in `dcvar` builds on the same two-stage decomposition. For a bivariate series $y_t = (y_{1t}, y_{2t})^\top$, the conditional mean follows a first-order vector autoregression,
+$$
+\mu_t = \mu + \Phi (y_{t-1} - \mu), \qquad \varepsilon_t = y_t - \mu_t,
+$$
+leaving an innovation vector $\varepsilon_t = (\varepsilon_{1t}, \varepsilon_{2t})^\top$. Rather than forcing $\varepsilon_t$ to be bivariate normal, Sklar's theorem lets us specify each variable's marginal distribution $F_i(\varepsilon_{it}; \theta_i)$ and density $f_i(\varepsilon_{it}; \theta_i)$ separately, transform each innovation onto the unit interval via $u_{it} = F_i(\varepsilon_{it}; \theta_i)$, and couple $(u_{1t}, u_{2t})$ with a copula density.
 
-Because marginal transforms enter the copula only through the probability
-integral transforms $u_{it}$, each variable may follow a distinct marginal
-family (`"normal"`, `"exponential"`, `"skew_normal"`, or `"gamma"`). Passing a
-length-two vector assigns per-variable margins; shifted exponential and gamma
-margins additionally require a `skew_direction` vector (`1` for right-skewed,
-`-1` for left-skewed). Heterogeneous margins are supported in `dcvar()`,
-`dcvar_hmm()`, `dcvar_constant()` (both Gaussian and Clayton copulas),
-`dcvar_multilevel()`, and `dcvar_sem()`.
+When we use a Gaussian copula with correlation $\rho_t \in (-1, 1)$ and normal scores $z_{it} = \Phi^{-1}(u_{it})$, the log-likelihood contribution at time $t \ge 2$ splits cleanly into two marginal terms plus one coupling term:
+$$
+\ell_t = \sum_{i=1}^{2} \log f_i(\varepsilon_{it}; \theta_i)
+  - \frac{1}{2}\log(1 - \rho_t^2)
+  - \frac{\rho_t^2 (z_{1t}^2 + z_{2t}^2) - 2\rho_t z_{1t} z_{2t}}{2(1 - \rho_t^2)}.
+$$
+Notice what happens when $\rho_t = 0$: the last two terms vanish, and the joint likelihood reduces to two independent univariate regressions.
+
+Across the four single-series fitting functions, only the law governing $\rho_t$ changes:
+
+- **`dcvar()` (smooth random-walk drift)**: $\operatorname{atanh}(\rho_t) = \operatorname{atanh}(\rho_{t-1}) + \omega_t$ with $\omega_t \sim \mathrm{Normal}(0, \sigma_\omega^2)$. Best suited when coupling evolves gradually without sharp regime boundaries.
+- **`dcvar_hmm()` (discrete Markov regimes)**: a latent state $s_t \in \{1, \ldots, K\}$ evolves according to a $K \times K$ transition matrix $A$, assigning each time point to one of $K$ ordered regime correlations $\rho^{(1)} < \cdots < \rho^{(K)}$. Ordering the state correlations prevents label switching across chains, and the discrete state sequence is marginalized out analytically via the forward algorithm so Stan samples a smooth continuous posterior.
+- **`dcvar_constant()` (time-invariant benchmark)**: holds $\rho_t = \rho$ constant across the entire series, using either a Gaussian copula or an asymmetric Clayton copula (`copula = "clayton"`) that concentrates dependence in the lower tail.
+- **`dcvar_covariate()` (predictor-driven dependence)**: models $\operatorname{atanh}(\rho_t) = \beta_0 + x_t^\top \beta + \eta_t$, allowing observed time-varying covariates $x_t$ to explain shifts in coupling, optionally alongside residual random-walk drift $\eta_t$ (`drift = TRUE`).
+
+## Modeling Skewed and Mixed Marginal Innovations
+
+Because each innovation enters the copula only through its uniform rank transform $u_{it}$, the two variables do not even need to share the same marginal distribution. You can pass either a single family name (`"normal"`, `"exponential"`, `"skew_normal"`, or `"gamma"`) or a length-two vector such as `margins = c("normal", "exponential")` to assign a distinct family to each series.
+
+Suppose `y1` fluctuates symmetrically around its conditional mean while `y2` represents an asymmetrically distributed quantity with a strong right tail—such as symptom intensity or response latency. Shifted exponential and gamma innovations have a lower (or upper) support bound, so we specify `skew_direction = 1` for right-skewed innovations or `-1` for left-skewed innovations:
 
 ```{r mixed-margins}
 library(dcvar)
@@ -69,7 +66,7 @@ sim_mix <- simulate_dcvar(
 )
 
 fit_mix <- dcvar_constant(
-  sim_mix$Y_df,
+  data = sim_mix$Y_df,
   vars = c("y1", "y2"),
   margins = c("normal", "exponential"),
   skew_direction = c(1, 1),
@@ -80,18 +77,18 @@ coef(fit_mix)[c("sigma_eps", "sigma_exp")]
 applicability_check(fit_mix)
 ```
 
-For constant copula-VAR fits under skewed margins, `applicability_check()`
-screens for boundary point masses and autoregressive slope attenuation relative
-to an OLS VAR(1) benchmark.
+### Checking for floor and ceiling pile-up
 
-## Time-Varying Slopes, Scales, and Regime-Switching Components
+Shifted exponential and gamma margins carry an important practical caveat when applied to bounded empirical scales (like a 1–7 rating scale where a participant repeatedly answers `1`). If observations pile up at a hard floor or ceiling, a shifted-support likelihood can try to accommodate those ties by collapsing the autoregressive slopes toward zero. Calling `applicability_check()` on a fitted constant copula-VAR model screens for boundary point masses, compares the estimated self-lags against an OLS VAR(1) benchmark, and returns a `suitable`, `caution`, or `unsuitable` verdict with concrete guidance.
 
-In `dcvar()`, setting `tv_phi` (`TRUE`, `"ar"`, `"cross"`, or explicit names
-such as `c("phi11", "phi22")`) allows selected VAR(1) slopes to evolve as
-non-centered random walks around their baseline, while `tv_sigma = TRUE`
-allows innovation scales to drift on the log scale (using a smooth softplus
-barrier for shifted exponential and gamma margins controlled by `tv_sigma_k`).
-Nested specifications can be estimated along a complexity ladder:
+## Allowing VAR Slopes and Volatility to Change Over Time
+
+Sometimes changing contemporaneous correlation is only part of the story—autoregressive persistence (emotional inertia, for instance) or innovation volatility may also drift or switch across regimes.
+
+In `dcvar()`, you can relax constant VAR parameters incrementally rather than jumping straight to a heavily parameterized model:
+
+- **`tv_phi`** controls which entries of the $2 \times 2$ slope matrix $\Phi_t$ follow random walks: `"ar"` allows only the diagonal self-lags $(\phi_{11,t}, \phi_{22,t})$ to drift, `"cross"` allows only the cross-lags $(\phi_{12,t}, \phi_{21,t})$ to drift, a character vector like `c("phi11", "phi21")` selects individual paths, and `TRUE` lets all four slopes vary.
+- **`tv_sigma = TRUE`** allows innovation standard deviations to evolve on the log scale (with a smooth softplus barrier for shifted exponential and gamma margins so observations remain valid throughout sampling).
 
 ```{r tv-fit}
 sim_tv <- simulate_dcvar(
@@ -100,15 +97,17 @@ sim_tv <- simulate_dcvar(
   seed = 3
 )
 
+# Allow only autoregressive self-lags to drift alongside rho_t
 fit_ar <- dcvar(
-  sim_tv$Y_df,
+  data = sim_tv$Y_df,
   vars = c("y1", "y2"),
   tv_phi = "ar",
   seed = 4
 )
 
+# Full dynamic specification with mixed margins and time-varying volatility
 fit_full <- dcvar(
-  sim_tv$Y_df,
+  data = sim_tv$Y_df,
   vars = c("y1", "y2"),
   margins = c("normal", "exponential"),
   skew_direction = c(1, 1),
@@ -119,50 +118,72 @@ fit_full <- dcvar(
 
 head(phi_trajectory(fit_ar))
 head(sigma_trajectory(fit_full))
+
 plot_phi_trajectory(fit_ar)
 plot_sigma_trajectory(fit_full)
 ```
 
-Similarly, in `dcvar_hmm()` the `switch` argument generalizes regime switching
-beyond `"rho"` to subsets of `c("rho", "mu", "phi", "sigma")` and per-state
-`margins` lists, with effective regime parameters extracted via
-`hmm_state_params()`.
+An analogous hierarchy exists for discrete regimes in `dcvar_hmm()`: whereas the default `switch = "rho"` switches only the copula correlation across states, passing subsets of `c("rho", "mu", "phi", "sigma")` (or a length-$K$ list of `margins`) allows means, slopes, scales, or even marginal families to change across regimes, with regime-specific summaries extracted via `hmm_state_params()`.
 
-## Comparing Dynamic, Regime-Switching, and Constant Specifications
+## Case Study: Smooth Drift vs. Abrupt Regime Shift
 
-Below we simulate a discrete step change in $\rho_t$ and fit the continuous
-random-walk, two-state Markov-switching, and constant-correlation models:
+To see how model comparison works in practice, suppose the true data-generating process undergoes an abrupt regime shift halfway through the study—dropping instantaneously from strong coupling ($\rho = 0.70$) to modest coupling ($\rho = 0.30$):
 
-```{r fit-all}
+```{r simulate-step, eval = TRUE, fig.alt = "Step function showing the true copula correlation dropping abruptly from 0.70 to 0.30 at time point 100."}
+library(dcvar)
+library(ggplot2)
+
+rho_jump <- rho_step(200, rho_before = 0.7, rho_after = 0.3, breakpoint = 0.5)
 sim <- simulate_dcvar(
   n_time = 200,
-  rho_trajectory = rho_step(200, rho_before = 0.7, rho_after = 0.3),
+  rho_trajectory = rho_jump,
   seed = 42
 )
 
+ggplot(
+  data.frame(time = 2:200, rho = rho_jump),
+  aes(x = time, y = rho)
+) +
+  geom_step(linewidth = 0.9, color = "#9b2226") +
+  ylim(0, 1) +
+  labs(
+    x = "Time (t)",
+    y = expression(rho[t]),
+    title = "True copula correlation: discrete regime shift at t = 100"
+  ) +
+  theme_minimal()
+```
+
+Now suppose we do not know whether the shift was abrupt, gradual, or absent, so we fit all three core specifications to the same dataset:
+
+```{r fit-all}
 fit_dc  <- dcvar(sim$Y_df, vars = c("y1", "y2"), seed = 1)
 fit_hmm <- dcvar_hmm(sim$Y_df, vars = c("y1", "y2"), K = 2, seed = 2)
 fit_con <- dcvar_constant(sim$Y_df, vars = c("y1", "y2"), seed = 3)
 ```
 
-`dcvar_compare()` ranks fitted models by expected log pointwise predictive
-density (`elpd_loo`):
+We can compare their out-of-sample predictive accuracy with `dcvar_compare()`:
 
 ```{r compare}
 dcvar_compare(dcvar = fit_dc, hmm = fit_hmm, constant = fit_con)
 ```
 
-Note that `dcvar_hmm()` evaluates predictive densities marginalized over the
-latent state sequence, whereas `dcvar()` conditions pointwise log-likelihoods
-on the latent trajectory $z_t$; `dcvar_compare()` emits a diagnostic warning
-when mixing marginalized and latent-conditioned likelihoods, as the latter can
-exhibit optimism in PSIS-LOO.
+### A subtle point when comparing `dcvar()` and `dcvar_hmm()` with PSIS-LOO
 
-## State Inference and Predictive Extraction
+When you run `dcvar_compare()` on a list that includes both `dcvar()` and `dcvar_hmm()`, `dcvar` prints a diagnostic note about likelihood conditioning. Understanding *why* that note appears helps avoid misinterpreting small LOO differences:
 
-For HMM fits, `hmm_states()` returns smoothed state probabilities, posterior
-mean state correlations, the transition matrix, and the MAP state sequence
-decoded via the Viterbi algorithm on posterior-mean log-probabilities:
+- In `dcvar_hmm()` and `dcvar_constant()`, the pointwise log-likelihood at time $t$ integrates over any discrete latent states. Leaving out time point $t$ evaluates how well the global model parameters predict $y_t$.
+- In `dcvar()`, the pointwise log-likelihood at time $t$ conditions on the latent random-walk value $z_t$ at that exact time step. Because $z_t$ is a local latent parameter informed directly by $y_t$, importance-sampling LOO can be slightly optimistic for random-walk state-space models and may also produce occasional elevated Pareto-$\hat{k}$ diagnostics.
+
+In practice, this means you should check the Pareto-$\hat{k}$ summary reported by `loo(fit_dc)` and complement `dcvar_compare()` with visual inspection of the inferred trajectories. On a genuine step change, `plot_rho(fit_dc)` typically smooths across the jump, whereas `dcvar_hmm()` captures the crisp transition between two persistent states.
+
+## Decoding Hidden Markov Regimes
+
+When a regime-switching specification is substantively plausible, `hmm_states()` extracts everything needed to interpret the inferred regimes:
+
+- **`gamma`**: posterior smoothed probabilities $\Pr(s_t = k \mid y_{1:T})$ for each time point and state.
+- **`viterbi`**: the single most probable joint state path decoded via the Viterbi algorithm.
+- **`rho_state` and `A`**: posterior summaries of the state-specific correlations and the Markov transition matrix (whose diagonal entries measure regime persistence).
 
 ```{r hmm}
 states <- hmm_states(fit_hmm)
@@ -173,12 +194,11 @@ plot(fit_hmm, type = "states")
 plot(fit_hmm, type = "transition")
 ```
 
-Parameter summaries and one-step-ahead predictions follow a uniform interface
-across time-series classes:
+Across all three model classes, parameter tables, one-step-ahead predictions, and trajectory summaries share the same interface, making it straightforward to report sensitivity analyses side by side:
 
 ```{r tidy}
 head(as.data.frame(fit_dc))
-head(predict(fit_hmm))
+head(predict(fit_hmm, type = "response"))
 
 interpret_rho_trajectory(fit_dc)
 interpret_rho_trajectory(fit_hmm)

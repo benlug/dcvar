@@ -13,94 +13,119 @@ eval_fits <- identical(Sys.getenv("DCVAR_EVAL_VIGNETTES"), "true") && has_stan
 knitr::opts_chunk$set(
   collapse = TRUE,
   comment = "#>",
+  fig.width = 7,
+  fig.height = 4.5,
   eval = eval_fits
 )
 ```
 
-`dcvar` provides data-generating functions, parametric and stochastic
-dependence trajectories, standalone Stan data-preparation helpers, and Monte
-Carlo recovery metrics for simulation experiments.
+## Why Simulate Before Fitting Empirical Data?
 
-## Dependence Trajectory Generators
+Estimating a time-varying correlation trajectory from a single bivariate time series is an ambitious statistical task: at every time point $t = 2, \ldots, T$, we only observe a single pair of innovations $(\varepsilon_{1t}, \varepsilon_{2t})$ from which to infer the latent coupling $\rho_t$. How sharply `dcvar()` or `dcvar_hmm()` can recover a shift in correlation depends strongly on the series length $T$, the magnitude of the shift, the marginal skewness of the innovations, and the smoothness prior.
 
-Trajectory helpers return numeric vectors of length $T - 1$ specifying
-$\rho_t$ for transitions $t = 2, \ldots, T$:
+Before analyzing an empirical study—or when planning how many measurement occasions to collect—it is therefore good practice to run a targeted simulation study under realistic sample sizes. **dcvar** ships with a complete toolkit for this workflow:
+
+1. **Dependence trajectory constructors** representing smooth trends, random walks, and discrete regime shifts.
+2. **Data-generating functions** for single-series, panel, latent-variable, and two-group causal SEM designs.
+3. **Standalone Stan data builders** (`prepare_*_data()`) for inspecting priors and transformed inputs without running MCMC.
+4. **Parameter recovery metrics** (`compute_rho_metrics()`, `compute_param_metrics()`, `aggregate_metrics()`) for summarizing bias, RMSE, credible-interval coverage, and trajectory correlation across replications.
+
+## Constructing Candidate $\rho_t$ Trajectories
+
+In a VAR(1) series of length $T$, the first observation $y_1$ conditions the initial lag, leaving $T - 1$ transitions ($t = 2, \ldots, T$). Every trajectory generator in `dcvar` takes `n_time = T` and returns a numeric vector of length $T - 1$:
+
+- **`rho_constant()`**: time-invariant dependence, useful for checking false-positive drift rates when the true correlation never changes.
+- **`rho_decreasing()` / `rho_increasing()`**: smooth linear changes between a starting and ending correlation (for example, gradual symptom decoupling over therapy).
+- **`rho_random_walk()`**: stochastic trajectories simulated directly from the Fisher-$z$ Gaussian random walk assumed by `dcvar()`.
+- **`rho_step()` / `rho_double_step()`**: abrupt regime shifts with one or two breakpoints (for example, acute onset followed by recovery).
+- **`rho_scenario()`**: named presets (`"constant"`, `"decreasing"`, `"increasing"`, `"single_middle"`, `"double_relapse"`, etc.) commonly used in benchmark grids.
 
 ```{r trajectories, eval = TRUE}
 library(dcvar)
 
-rho_constant(100, rho = 0.5)
-rho_decreasing(100, rho_start = 0.7, rho_end = 0.3)
-rho_increasing(100, rho_start = 0.3, rho_end = 0.7)
-rho_random_walk(100, sigma_omega = 0.05, seed = 42)
-rho_step(100, rho_before = 0.7, rho_after = 0.3, breakpoint = 0.5)
-rho_double_step(100, rho_levels = c(0.7, 0.3, 0.7))
-rho_scenario("double_relapse", n_time = 150)
+trajs <- list(
+  constant    = rho_constant(100, rho = 0.5),
+  decreasing  = rho_decreasing(100, rho_start = 0.7, rho_end = 0.3),
+  increasing  = rho_increasing(100, rho_start = 0.3, rho_end = 0.7),
+  random_walk = rho_random_walk(100, sigma_omega = 0.05, seed = 42),
+  step        = rho_step(100, rho_before = 0.7, rho_after = 0.3, breakpoint = 0.5),
+  double_step = rho_double_step(100, rho_levels = c(0.7, 0.3, 0.7))
+)
+
+vapply(trajs, length, integer(1))
 ```
 
-`plot_trajectories()` visualizes the built-in functional forms side by side:
+`plot_trajectories()` lets you compare several candidate functional forms visually before embedding them in a simulation grid:
 
-```{r plot-trajectories, eval = TRUE}
-plot_trajectories(100, scenarios = c("decreasing", "single_middle", "double_relapse"))
+```{r plot-trajectories, eval = TRUE, fig.alt = "Faceted line plots comparing decreasing, single-step, and double-relapse copula correlation trajectories over 100 time points."}
+plot_trajectories(
+  n_time = 100,
+  scenarios = c("decreasing", "single_middle", "double_relapse")
+)
 ```
 
-## Data-Generating Processes
+## Generating Synthetic Data
 
-`simulate_dcvar()` generates single-series bivariate VAR(1) realizations under
-normal, exponential, skew-normal, gamma, or heterogeneous margins, with
-optional time-varying slope (`phi_trajectory`) and scale (`sigma_trajectory`)
-paths. Ground-truth parameters in `true_params` are recorded on the unstandardized
-data scale; when evaluating parameter recovery directly against `true_params`,
-fit models with `standardize = FALSE` on intercept- and scale-sensitive targets.
+### Single-series VAR(1) processes
+
+`simulate_dcvar()` generates bivariate realizations from the copula VAR(1) model under normal, exponential, skew-normal, gamma, or mixed margins, and also accepts time-varying `phi_trajectory` and `sigma_trajectory` inputs when studying drifting dynamics:
 
 ```{r simulate, eval = TRUE}
 sim <- simulate_dcvar(
   n_time = 150,
-  rho_trajectory = rho_decreasing(150),
+  rho_trajectory = rho_decreasing(150, rho_start = 0.7, rho_end = 0.3),
   mu = c(0, 0),
-  Phi = matrix(c(0.3, 0.1, 0.1, 0.3), 2, 2),
+  Phi = matrix(c(0.3, 0.1, 0.1, 0.3), nrow = 2, ncol = 2),
   sigma_eps = c(1, 1),
   seed = 42
 )
+
+names(sim)
+head(sim$Y_df)
 ```
 
-`simulate_breakpoint_data()` provides a shorthand for piecewise-constant step
-trajectories, while `simulate_dcvar_multilevel()`, `simulate_dcvar_sem()`, and
-`simulate_dcvar_causal_sem()` generate panel, latent-process, and two-group
-ordinal SEM datasets:
+Along with the observed data frame `Y_df`, `simulate_dcvar()` returns `true_params` containing the exact generating values on the unstandardized data scale.
+
+> **Tip on standardization in recovery studies:** By default, `dcvar()` centers and scales each variable (`standardize = TRUE`) prior to sampling. Copula correlations $\rho_t$ and diagonal autoregressive slopes $\phi_{ii}$ are invariant to linear rescaling, so they can be compared directly against `sim$true_params` either way. However, if your simulation study evaluates recovery of intercepts $\mu$, off-diagonal cross-lags $\phi_{ij}$ under unequal variances, or innovation scales $\sigma_\varepsilon$, fit your models with `standardize = FALSE` so the posterior parameters live on the exact same scale as `sim$true_params`.
+
+### Breakpoint, multilevel, and latent-variable generators
+
+For convenience, `simulate_breakpoint_data()` wraps single- and double-step regime changes and records the exact change-point indices in `true_params`:
 
 ```{r breakpoint, eval = TRUE}
-sim_bp <- simulate_breakpoint_data(n_time = 100, type = "single", seed = 42)
-sim_bp$true_params$breakpoint
+sim_bp1 <- simulate_breakpoint_data(n_time = 100, type = "single", seed = 42)
+sim_bp1$true_params$breakpoint
 
 sim_bp2 <- simulate_breakpoint_data(n_time = 100, type = "double", seed = 42)
 sim_bp2$true_params$breakpoints
 ```
 
-## Standalone Data Preparation
+When your design involves multiple participants or multiple noisy indicators per construct, three companion simulators follow the same pattern:
 
-Although fitting functions prepare inputs automatically, the exported
-`prepare_*_data()` functions construct and validate the Stan data list directly
-for prior inspection or custom Stan workflows:
+- **`simulate_dcvar_multilevel()`** simulates hierarchical panel data across $N$ units with person-specific random VAR(1) slopes around population means.
+- **`simulate_dcvar_sem()`** simulates latent bivariate VAR(1) trajectories measured through $J$ continuous indicators per factor with measurement error.
+- **`simulate_dcvar_causal_sem()`** simulates two-group cross-sectional datasets with ordinal probit indicators and analytical population treatment effects (covered in detail in [Bayesian Causal SEM with Ordinal Indicators](causal-sem.html)).
+
+## Inspecting Stan Inputs Without Running MCMC
+
+All fitting functions call a `prepare_*_data()` helper internally to validate arguments, standardize series, and assemble the list passed to Stan. Calling these helpers directly is useful when checking how prior arguments translate into Stan hyperparameters or when passing `dcvar` data structures into custom Stan code:
 
 ```{r prepare, eval = TRUE}
-df <- data.frame(time = 1:100, y1 = rnorm(100), y2 = rnorm(100))
+stan_data <- prepare_dcvar_data(sim$Y_df, vars = c("y1", "y2"))
+str(stan_data[c("n_time", "D", "sigma_mu_prior", "sigma_phi_prior", "sigma_omega_prior")])
 
-stan_data <- prepare_dcvar_data(df, vars = c("y1", "y2"))
-str(stan_data[c("T_obs", "D", "sigma_mu_prior", "sigma_omega_prior")])
+hmm_data <- prepare_hmm_data(sim$Y_df, vars = c("y1", "y2"), K = 3)
+str(hmm_data[c("n_time", "K", "kappa", "alpha_off")])
 
-hmm_data <- prepare_hmm_data(df, vars = c("y1", "y2"), K = 3)
-str(hmm_data[c("K", "kappa", "alpha_off")])
-
-const_data <- prepare_constant_data(df, vars = c("y1", "y2"))
+const_data <- prepare_constant_data(sim$Y_df, vars = c("y1", "y2"))
+str(const_data[c("n_time", "D", "z_rho_prior_sd", "sigma_eps_prior")])
 ```
 
-## Monte Carlo Recovery Metrics
+## Evaluating Parameter Recovery
 
-`compute_rho_metrics()` and `compute_param_metrics()` evaluate bias, relative
-bias, root mean squared error, empirical credible-interval coverage, interval
-width, and trajectory correlation for a single replication; `aggregate_metrics()`
-averages these quantities across Monte Carlo replications:
+### Single-replication metrics
+
+After fitting a model to simulated data, `compute_rho_metrics()` compares the posterior trajectory summary from `rho_trajectory()` against the true correlation path, while `compute_param_metrics()` evaluates recovery for scalar parameters such as $\Phi$ or $\sigma_\varepsilon$:
 
 ```{r metrics-fit, include = FALSE}
 fit <- dcvar(
@@ -125,16 +150,34 @@ metrics <- compute_rho_metrics(
   rho_upper = rho_df$q97.5
 )
 
-metrics[c("bias", "rmse", "coverage", "correlation")]
+metrics[c("bias", "rmse", "coverage", "interval_width", "correlation")]
 ```
+
+Each metric captures a distinct aspect of estimation quality:
+
+- **`bias`** and **`rmse`**: average signed error and root mean squared error across time steps $t = 2, \ldots, T$.
+- **`coverage`** and **`interval_width`**: proportion of time steps where the true $\rho_t$ falls inside the $95\%$ credible interval, alongside the average width of that interval.
+- **`correlation`**: Pearson correlation between the true and posterior-mean trajectories, measuring how well the temporal shape is tracked even if shrunk toward the mean.
+
+### Running a multi-replication Monte Carlo loop
+
+When running dozens or hundreds of replications—especially across parallel workers—precompiling the target Stan model into a persistent cache directory beforehand ensures that workers load the compiled binary immediately rather than recompiling C++:
+
+```{r precompile-tip, eval = FALSE}
+dcvar_cache_dir(persist = TRUE)
+dcvar_compile("dcvar")
+```
+
+Below is a minimal five-replication template illustrating how per-replication metric lists feed into `aggregate_metrics()`:
 
 ```{r mini-study}
 n_reps <- 5
-results <- lapply(seq_len(n_reps), function(i) {
+
+results <- lapply(seq_len(n_reps), function(rep_id) {
   sim_i <- simulate_dcvar(
     n_time = 100,
-    rho_trajectory = rho_decreasing(100),
-    seed = i * 1000
+    rho_trajectory = rho_decreasing(100, rho_start = 0.7, rho_end = 0.3),
+    seed = rep_id * 1000
   )
 
   fit_i <- dcvar(
@@ -144,19 +187,32 @@ results <- lapply(seq_len(n_reps), function(i) {
     chains = 2,
     iter_warmup = 500,
     iter_sampling = 1000,
-    seed = i,
+    seed = rep_id,
     refresh = 0
   )
 
   rho_df_i <- rho_trajectory(fit_i)
-  list(rho = compute_rho_metrics(
-    rho_true = sim_i$true_params$rho,
-    rho_est = rho_df_i$mean,
-    rho_lower = rho_df_i$q2.5,
-    rho_upper = rho_df_i$q97.5
-  ))
+  vp_i <- var_params(fit_i)
+
+  list(
+    rho = compute_rho_metrics(
+      rho_true = sim_i$true_params$rho,
+      rho_est = rho_df_i$mean,
+      rho_lower = rho_df_i$q2.5,
+      rho_upper = rho_df_i$q97.5
+    ),
+    phi11 = compute_param_metrics(
+      true_value = sim_i$true_params$Phi[1, 1],
+      est_mean = vp_i$Phi$mean[1],
+      est_lower = vp_i$Phi$q2.5[1],
+      est_upper = vp_i$Phi$q97.5[1]
+    )
+  )
 })
 
 agg <- aggregate_metrics(results)
 print(agg$rho)
+print(agg$phi11)
 ```
+
+In a full simulation study, always record `dcvar_diagnostics(fit_i)` alongside recovery metrics in each replication so non-convergent or divergent fits can be diagnosed explicitly rather than silently pooled into coverage averages.

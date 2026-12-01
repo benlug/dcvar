@@ -14,9 +14,10 @@ dcvar_stan_path(
 }
 \arguments{
 \item{model}{Character string: \code{"dcvar"}, \code{"dcvar_tv"}, \code{"dcvar_dynamic"}
-(the unified time-varying / drift covariate engine), \code{"dcvar_covariate"},
-\code{"dcvar_covariate_nodrift"}, \code{"hmm"}, \code{"hmm_switching"}, \code{"constant"},
-\code{"multilevel"}, \code{"multilevel_tv"}, \code{"sem"}, \code{"sem_tv"}, or \code{"sem_naive"}.}
+(the unified dynamic / time-varying / drift-covariate engine),
+\code{"dcvar_covariate"}, \code{"dcvar_covariate_nodrift"}, \code{"hmm"},
+\code{"hmm_switching"}, \code{"constant"}, \code{"multilevel"}, \code{"multilevel_tv"},
+\code{"sem"}, \code{"sem_tv"}, or \code{"sem_naive"}.}
 
 \item{margins}{Character vector of length 1 or 2 specifying marginal
 families (\code{"normal"}, \code{"exponential"}, \code{"skew_normal"}, \code{"gamma"}).

@@ -3,9 +3,10 @@
 #' Returns the file path to a Stan model file included with the package.
 #'
 #' @param model Character string: `"dcvar"`, `"dcvar_tv"`, `"dcvar_dynamic"`
-#'   (the unified time-varying / drift covariate engine), `"dcvar_covariate"`,
-#'   `"dcvar_covariate_nodrift"`, `"hmm"`, `"hmm_switching"`, `"constant"`,
-#'   `"multilevel"`, `"multilevel_tv"`, `"sem"`, `"sem_tv"`, or `"sem_naive"`.
+#'   (the unified dynamic / time-varying / drift-covariate engine),
+#'   `"dcvar_covariate"`, `"dcvar_covariate_nodrift"`, `"hmm"`,
+#'   `"hmm_switching"`, `"constant"`, `"multilevel"`, `"multilevel_tv"`,
+#'   `"sem"`, `"sem_tv"`, or `"sem_naive"`.
 #' @param margins Character vector of length 1 or 2 specifying marginal
 #'   families (`"normal"`, `"exponential"`, `"skew_normal"`, `"gamma"`).
 #'   Default: `"normal"`.

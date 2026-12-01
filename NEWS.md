@@ -1,3 +1,35 @@
+# dcvar 0.12.0
+
+## Stan compilation cache and precompilation utilities
+
+- Added a persistent cross-session L2 `.rds` compilation cache for `rstan`
+  alongside `cmdstanr` binary caching, keyed on transitive `.stan` / `#include`
+  MD5 digests and the C++ toolchain ABI (`R`, platform, `rstan`, `StanHeaders`,
+  `RcppEigen`, `Rcpp`, `RcppParallel`, `BH`), with atomic writes and automatic
+  S4 dynamic-shared-object validation on reload.
+- Exported `dcvar_compile()`, `dcvar_cache_dir()`, and `dcvar_clear_cache()` to
+  configure persistent user-level model caching (`dcvar_cache_dir(persist = TRUE)`),
+  precompile bundled Stan engines ahead of fitting, and clear session or disk
+  caches while keeping `tempdir()` as the CRAN-compliant default.
+
+## Consolidated Stan engine architecture
+
+- Consolidated bundled Stan programs in `inst/stan/` from 37 top-level files to
+  18 canonical engines (reducing Stan source code by ~46%) backed by shared
+  `#include` libraries (`inst/stan/functions/margins.stan`, `softplus.stan`,
+  `var_residuals.stan`).
+- Sized inactive margin parameters conditionally to zero length while preserving
+  homogeneous normal copula fastpaths, scalar `shape_gam` parameter ranks, and
+  all `prepare_*_data()` and `fit$stan_data` contracts.
+
+## Documentation and CI infrastructure
+
+- Added an automated `pkgdown` documentation build and GitHub Pages deployment
+  workflow (`https://benlug.github.io/dcvar/`).
+- Hardened GitHub Actions CI workflows with concurrency management,
+  `actions/checkout@v7`, and complete Stan test-filter coverage in
+  `backend-stan-tests.yaml`.
+
 # dcvar 0.11.0
 
 ## S3 methods and diagnostics

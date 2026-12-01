@@ -34,6 +34,7 @@ single-level models.
 Useful links:
 \itemize{
   \item \url{https://github.com/benlug/dcvar}
+  \item \url{https://benlug.github.io/dcvar/}
   \item Report bugs at \url{https://github.com/benlug/dcvar/issues}
 }
 

@@ -38,9 +38,8 @@ applied to both variables, or a length-2 character vector giving a
 per-variable (mixed) margin (for example \code{c("normal", "exponential")}).
 Each entry is one of \code{"normal"} (default), \code{"exponential"},
 \code{"skew_normal"}, or \code{"gamma"}. When the two entries differ the returned
-data carries an integer \code{family} array for the generic mixed-margins Stan
-model; identical entries are equivalent to the scalar form and reuse the
-specialised single-family model.}
+data carries an integer \code{family} array for per-dimension margin dispatch;
+identical entries are equivalent to the scalar form.}
 
 \item{skew_direction}{Integer vector of length D indicating skew direction
 for asymmetric margins. Each element must be \code{1} (right-skewed) or \code{-1}

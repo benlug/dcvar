@@ -568,9 +568,8 @@
 #'   per-variable (mixed) margin (for example `c("normal", "exponential")`).
 #'   Each entry is one of `"normal"` (default), `"exponential"`,
 #'   `"skew_normal"`, or `"gamma"`. When the two entries differ the returned
-#'   data carries an integer `family` array for the generic mixed-margins Stan
-#'   model; identical entries are equivalent to the scalar form and reuse the
-#'   specialised single-family model.
+#'   data carries an integer `family` array for per-dimension margin dispatch;
+#'   identical entries are equivalent to the scalar form.
 #' @param skew_direction Integer vector of length D indicating skew direction
 #'   for asymmetric margins. Each element must be `1` (right-skewed) or `-1`
 #'   (left-skewed). Required whenever any dimension uses an `"exponential"` or
@@ -1211,9 +1210,8 @@ prepare_sem_data <- function(data, indicators, J = NULL, lambda = NULL, sigma_e 
 #'   per-variable (mixed) margin (for example `c("normal", "exponential")`).
 #'   Each entry is one of `"normal"` (default), `"exponential"`,
 #'   `"skew_normal"`, or `"gamma"`. When the two entries differ the returned
-#'   data carries an integer `family` array for the generic mixed-margins Stan
-#'   model; identical entries are equivalent to the scalar form and reuse the
-#'   specialised single-family model.
+#'   data carries an integer `family` array for per-dimension margin dispatch;
+#'   identical entries are equivalent to the scalar form.
 #' @param skew_direction Integer vector of length 2 of `1` (right-skewed) or
 #'   `-1` (left-skewed). Required whenever any dimension uses an
 #'   `"exponential"` or `"gamma"` margin; only those dimensions consult it.

@@ -35,7 +35,7 @@ Methods for a Bayesian causal SEM fit
 \itemize{
 \item \code{print(dcvar_causal_sem_fit)}: Print the model and its effects.
 
-\item \code{summary(dcvar_causal_sem_fit)}: Summarise parameters and effects.
+\item \code{summary(dcvar_causal_sem_fit)}: Summarize parameters and effects.
 
 \item \code{print(dcvar_causal_sem_summary)}: Print a fit summary.
 

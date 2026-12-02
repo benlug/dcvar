@@ -82,7 +82,7 @@ parameter; \code{beta_0} plays that role).}
 
 \item{adapt_delta}{Target acceptance rate (default: 0.99). The DC-VAR model
 uses a lower default than \code{dcvar_constant()} (0.999) because the
-non-centered parameterisation already handles posterior geometry well.}
+non-centered parameterization already handles posterior geometry well.}
 
 \item{max_treedepth}{Maximum tree depth (default: 12).}
 

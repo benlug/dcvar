@@ -104,9 +104,9 @@ causal_effects(fit_sem)
 
 ## Articles and Further Reading
 
-- [Getting Started with dcvar](vignettes/getting-started.Rmd): first model fit, diagnostics, posterior trajectories, and baseline comparison.
-- [Comparing Copula VAR Models](vignettes/model-comparison.Rmd): smooth drift vs. Markov regimes vs. constant coupling, mixed margins, and time-varying VAR parameters.
-- [Simulation Study Tools](vignettes/simulation-tools.Rmd): trajectory generators, data-generating processes, standalone Stan data preparation, and Monte Carlo recovery metrics.
-- [Bayesian Causal SEM with Ordinal Indicators](vignettes/causal-sem.Rmd): two-group ordered probit measurement, identification, target weights, and direct/indirect causal effects.
-- [End-to-End Walkthrough](vignettes/dcvar-walkthrough.qmd): side-by-side reference workflow across every model class in the package.
+- [Getting Started with dcvar](https://benlug.github.io/dcvar/articles/getting-started.html): first model fit, diagnostics, posterior trajectories, and baseline comparison.
+- [Comparing Copula VAR Models](https://benlug.github.io/dcvar/articles/model-comparison.html): smooth drift vs. Markov regimes vs. constant coupling, mixed margins, and time-varying VAR parameters.
+- [Simulation Study Tools](https://benlug.github.io/dcvar/articles/simulation-tools.html): trajectory generators, data-generating processes, standalone Stan data preparation, and Monte Carlo recovery metrics.
+- [Bayesian Causal SEM with Ordinal Indicators](https://benlug.github.io/dcvar/articles/causal-sem.html): two-group ordered probit measurement, identification, target weights, and direct/indirect causal effects.
+- [End-to-End Walkthrough](https://benlug.github.io/dcvar/articles/dcvar-walkthrough.html): side-by-side reference workflow across every model class in the package.
 - Citation: `citation("dcvar")` · Issues & feature requests: <https://github.com/benlug/dcvar/issues>

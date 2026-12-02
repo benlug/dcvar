@@ -50,8 +50,9 @@ applied to both variables, or a length-2 character vector giving a
 per-variable (mixed) margin, e.g. \code{c("normal", "exponential")}. Each entry
 is one of \code{"normal"} (default), \code{"exponential"}, \code{"skew_normal"}, or
 \code{"gamma"}. When the two entries differ the fit uses a generic
-mixed-margins Stan model under the Gaussian copula; identical entries reuse
-the specialised single-family model.}
+mixed-margins Stan model under the Gaussian copula; identical entries are
+equivalent to the scalar form (using the specialized single-family model
+for \code{"gamma"} and the unified dynamic engine otherwise).}
 
 \item{skew_direction}{Integer vector of length 2 indicating skew direction
 for asymmetric margins. Each element must be \code{1} (right-skewed) or \code{-1}
@@ -77,7 +78,7 @@ cause an error because they break VAR(1) time series adjacency. Set to
 \item{tv_phi}{Selects which VAR(1) coefficients evolve as independent
 random walks around the constant baseline \code{Phi}. Either a logical
 (\code{TRUE} = all four, \code{FALSE} = none, the default) or a character selector:
-\code{"ar"} (the autoregressive effects phi11, phi22 -- e.g. for modelling
+\code{"ar"} (the autoregressive effects phi11, phi22 -- e.g. for modeling
 changing emotional inertia / critical slowing down), \code{"cross"} (the
 cross-lagged effects phi12, phi21), or specific names from
 \code{c("phi11", "phi12", "phi21", "phi22")}.}
@@ -108,7 +109,7 @@ and an exponential or gamma margin is present.}
 
 \item{adapt_delta}{Target acceptance rate (default: 0.99). The DC-VAR model
 uses a lower default than \code{dcvar_constant()} (0.999) because the
-non-centered parameterisation already handles posterior geometry well.}
+non-centered parameterization already handles posterior geometry well.}
 
 \item{max_treedepth}{Maximum tree depth (default: 12).}
 
@@ -136,7 +137,7 @@ A \code{dcvar_fit} object.
 }
 \description{
 Fits a Dynamic Copula VAR(1) model with time-varying correlation following
-a random walk on the Fisher-z scale. Uses non-centered parameterisation
+a random walk on the Fisher-z scale. Uses non-centered parameterization
 for efficient HMC sampling.
 }
 \details{

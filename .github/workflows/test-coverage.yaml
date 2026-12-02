@@ -1,8 +1,16 @@
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '_pkgdown.yml'
+      - 'vignettes/dcvar-walkthrough.qmd'
+      - '.github/workflows/pkgdown.yaml'
   pull_request:
     branches: [main]
+    paths-ignore:
+      - '_pkgdown.yml'
+      - 'vignettes/dcvar-walkthrough.qmd'
+      - '.github/workflows/pkgdown.yaml'
   workflow_dispatch:
 
 name: test-coverage
@@ -80,8 +88,11 @@ jobs:
         shell: Rscript {0}
 
       - name: Upload coverage to Codecov
+        if: env.CODECOV_TOKEN != ''
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         uses: codecov/codecov-action@v7
         with:
           files: ./cobertura.xml
-          fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false

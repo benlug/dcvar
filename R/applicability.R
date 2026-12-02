@@ -136,7 +136,7 @@ applicability_check <- function(fit, reference = NULL, atom_tol = 0.05,
   zv <- vapply(seq_len(D), function(d) isTRUE(stats::sd(Y[, d]) == 0), logical(1))
   Ylag <- Y[-n, , drop = FALSE]; Ycur <- Y[-1, , drop = FALSE]
   ols_self <- vapply(seq_len(D), function(d) {
-    unname(stats::lm.fit(x = cbind(1, Ylag), y = Ycur[, d])$coefficients[1L + d])
+    unname(stats::lm.fit(x = cbind(rep.int(1, nrow(Ylag)), Ylag), y = Ycur[, d])$coefficients[1L + d])
   }, numeric(1))
   self_from <- function(phi_df) vapply(seq_len(D), function(d) {
     row <- phi_df[phi_df$variable == sprintf("Phi[%d,%d]", d, d), , drop = FALSE]

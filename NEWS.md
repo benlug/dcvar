@@ -1,3 +1,35 @@
+# dcvar 0.13.0
+
+## Within-chain parallelization (`reduce_sum`)
+
+- Added `threads_per_chain` and `grainsize` arguments to `dcvar_multilevel()`
+  and `dcvar_causal_sem()` for within-chain multithreading via Stan's
+  `reduce_sum()` across units/persons under both `cmdstanr`
+  (`cpp_options = list(stan_threads = TRUE)`) and `rstan`
+  (`rstan_options(threads_per_chain = ...)` / `STAN_NUM_THREADS`).
+- Single-threaded fits (`threads_per_chain = NULL` or `1`, `grainsize = 0`)
+  evaluate the unsliced partial-sum kernel directly with zero slicing overhead
+  and identical floating-point summation order. Custom standalone callers of
+  `multilevel_mixed.stan` and `multilevel_tv_mixed.stan` should include
+  `grainsize = 0L` in their Stan data list (included by default in
+  `prepare_causal_sem_data()`).
+- Isolated threaded and non-threaded `rstan` `.rds` and `cmdstanr` binary cache
+  entries and refreshed content-addressed `cmdstanr` executable timestamps upon
+  cache restoration.
+
+## Cache configuration, documentation, and internal modularity
+
+- `dcvar_cache_dir()` and internal backend compilation now fall back to the
+  `DCVAR_CACHE_DIR` environment variable when `options(dcvar.cache_dir)` is
+  unset, enabling persistent model caching across child R processes and CI runs
+  while keeping `tempdir()` as the default.
+- Rewrote all five package articles and `README.md` in a clearer narrative
+  statistical style, unified US English (`en-US`) spelling with `inst/WORDLIST`,
+  and added a `covr` test-coverage workflow.
+- Split `R/extract.R` and `R/data-preparation.R` into domain-focused source
+  files and replaced formula `lm()` calls in `applicability_check()` with
+  `stats::lm.fit()`.
+
 # dcvar 0.12.0
 
 ## Stan compilation cache and precompilation utilities

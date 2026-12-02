@@ -55,9 +55,12 @@ le
 lexicographically
 mathbb
 mathrm
+modularity
+multithreading
 nonfinite
 nonstationary
 operatorname
+parallelization
 params
 pathologies
 pkgdown
@@ -79,5 +82,6 @@ tibble
 toolchain
 treedepth
 tv
+unsliced
 varepsilon
 walkthrough

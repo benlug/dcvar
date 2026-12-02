@@ -240,19 +240,32 @@ dcvar_stan_path <- function(model = c("dcvar", "dcvar_tv", "dcvar_dynamic",
 #' `rstan` model objects (`.rds`) and `cmdstanr` executables across calls and
 #' R sessions.
 #'
-#' By default (when `getOption("dcvar.cache_dir")` is unset), `dcvar` uses a
-#' session-scoped temporary directory `file.path(tempdir(), "dcvar-cache")` so
-#' package operations never write to user directories implicitly. Call
-#' `dcvar_cache_dir(persist = TRUE)` (for example in an interactive script or
-#' `.Rprofile`) to opt into a persistent cross-session cache under
-#' `tools::R_user_dir("dcvar", "cache")`, or supply a custom `path`.
+#' When querying the active directory (`dcvar_cache_dir()`), `dcvar` resolves
+#' the cache path in three tiers:
+#' 1. `options(dcvar.cache_dir = ...)` (`getOption("dcvar.cache_dir")`), if set.
+#' 2. `Sys.getenv("DCVAR_CACHE_DIR")`, if non-empty (propagates automatically
+#'    to child `Rscript` and `R CMD check` processes where `options()` do not).
+#' 3. `file.path(tempdir(), "dcvar-cache")`, the CRAN-compliant session-scoped
+#'    temporary default so package operations never write to user directories
+#'    implicitly.
+#'
+#' Call `dcvar_cache_dir(persist = TRUE)` (for example in an interactive script
+#' or `.Rprofile`) to opt into a persistent cross-session cache under
+#' `tools::R_user_dir("dcvar", "cache")`, supply a custom `path`, or call
+#' `dcvar_cache_dir(persist = FALSE)` to clear `options(dcvar.cache_dir = NULL)`
+#' and fall back to `DCVAR_CACHE_DIR` (if set) or the session temporary
+#' directory.
 #'
 #' @param path Optional character string giving a custom cache directory path.
 #'   When supplied, `options(dcvar.cache_dir = ...)` is set to the normalized
 #'   path and the directory is created if needed.
 #' @param persist Logical; if `TRUE` and `path` is `NULL`, configures
 #'   `options(dcvar.cache_dir = tools::R_user_dir("dcvar", "cache"))` and
-#'   creates the directory if needed. Default: `FALSE`.
+#'   creates the directory if needed. If explicitly passed as `FALSE` when
+#'   `path` is `NULL` (`dcvar_cache_dir(persist = FALSE)`), clears
+#'   `options(dcvar.cache_dir = NULL)` and falls back to `DCVAR_CACHE_DIR` (if
+#'   set) or `file.path(tempdir(), "dcvar-cache")`. Default: `FALSE` (queries
+#'   the active cache directory without modifying `options()` when omitted).
 #'
 #' @return A character string giving the active cache directory path (returned
 #'   visibly).
@@ -276,6 +289,9 @@ dcvar_cache_dir <- function(path = NULL, persist = FALSE) {
   .validate_scalar_logical(persist, "persist")
 
   if (is.null(path) && !persist) {
+    if (!missing(persist)) {
+      options(dcvar.cache_dir = NULL)
+    }
     active <- getOption("dcvar.cache_dir", .default_cache_dir())
     .validate_cache_dir_arg(active, arg_name = "dcvar.cache_dir")
     return(.normalize_cache_path(active))

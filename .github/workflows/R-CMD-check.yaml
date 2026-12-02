@@ -96,9 +96,22 @@ jobs:
         if: runner.os == 'Windows'
         run: choco install qpdf --no-progress
 
+      - name: Cache compiled Stan models
+        if: matrix.config.os != 'ubuntu-latest'
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/dcvar-stan-cache
+          key: stan-rds-v1-${{ runner.os }}-${{ matrix.config.r }}-${{ hashFiles('inst/stan/**') }}
+          restore-keys: |
+            stan-rds-v1-${{ runner.os }}-${{ matrix.config.r }}-
+
+      # runner.temp is only available at step scope (not job-level env), so set
+      # DCVAR_CACHE_DIR here; R CMD check propagates it to test and vignette
+      # child processes on macOS and Windows while leaving Ubuntu empty.
       - uses: r-lib/actions/check-r-package@v2
         env:
           _R_CHECK_FORCE_SUGGESTS_: false
+          DCVAR_CACHE_DIR: ${{ matrix.config.os != 'ubuntu-latest' && format('{0}/dcvar-stan-cache', runner.temp) || '' }}
         with:
           # Keep check artifacts for one diagnostic rerun so platform-specific
           # warnings/errors can be inspected from the uploaded 00check.log.

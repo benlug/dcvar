@@ -76,6 +76,14 @@ jobs:
             any::sn
             any::pkgload
 
+      - name: Cache compiled Stan models
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/dcvar-stan-cache
+          key: stan-backend-v1-${{ runner.os }}-${{ matrix.config.group }}-${{ hashFiles('inst/stan/**') }}
+          restore-keys: |
+            stan-backend-v1-${{ runner.os }}-${{ matrix.config.group }}-
+
       - name: Install cmdstanr
         if: ${{ matrix.config.install_cmdstan }}
         run: |
@@ -85,11 +93,20 @@ jobs:
           )
         shell: Rscript {0}
 
+      - name: Cache CmdStan installation
+        if: ${{ matrix.config.install_cmdstan }}
+        uses: actions/cache@v6
+        with:
+          path: ~/.cmdstan
+          key: cmdstan-v1-${{ runner.os }}
+
       - name: Install CmdStan
         if: ${{ matrix.config.install_cmdstan }}
         run: |
           cmdstanr::check_cmdstan_toolchain(fix = TRUE)
-          cmdstanr::install_cmdstan(cores = 2, quiet = TRUE)
+          if (is.null(cmdstanr::cmdstan_version(error_on_NA = FALSE))) {
+            cmdstanr::install_cmdstan(cores = 2, quiet = TRUE)
+          }
           cat(
             paste0("CMDSTAN=", cmdstanr::cmdstan_path(), "\n"),
             file = Sys.getenv("GITHUB_ENV"),
@@ -97,7 +114,10 @@ jobs:
           )
         shell: Rscript {0}
 
+      # runner.temp is only available at step scope (not job-level env).
       - name: Run backend test group
+        env:
+          DCVAR_CACHE_DIR: ${{ runner.temp }}/dcvar-stan-cache
         run: |
           pkgload::load_all(".", quiet = TRUE)
           filter <- Sys.getenv("TESTTHAT_FILTER")

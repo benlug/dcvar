@@ -13,7 +13,11 @@ path and the directory is created if needed.}
 
 \item{persist}{Logical; if \code{TRUE} and \code{path} is \code{NULL}, configures
 \code{options(dcvar.cache_dir = tools::R_user_dir("dcvar", "cache"))} and
-creates the directory if needed. Default: \code{FALSE}.}
+creates the directory if needed. If explicitly passed as \code{FALSE} when
+\code{path} is \code{NULL} (\code{dcvar_cache_dir(persist = FALSE)}), clears
+\code{options(dcvar.cache_dir = NULL)} and falls back to \code{DCVAR_CACHE_DIR} (if
+set) or \code{file.path(tempdir(), "dcvar-cache")}. Default: \code{FALSE} (queries
+the active cache directory without modifying \code{options()} when omitted).}
 }
 \value{
 A character string giving the active cache directory path (returned
@@ -25,12 +29,23 @@ Queries or configures the directory used by \code{dcvar} to cache compiled
 R sessions.
 }
 \details{
-By default (when \code{getOption("dcvar.cache_dir")} is unset), \code{dcvar} uses a
-session-scoped temporary directory \code{file.path(tempdir(), "dcvar-cache")} so
-package operations never write to user directories implicitly. Call
-\code{dcvar_cache_dir(persist = TRUE)} (for example in an interactive script or
-\code{.Rprofile}) to opt into a persistent cross-session cache under
-\code{tools::R_user_dir("dcvar", "cache")}, or supply a custom \code{path}.
+When querying the active directory (\code{dcvar_cache_dir()}), \code{dcvar} resolves
+the cache path in three tiers:
+\enumerate{
+\item \code{options(dcvar.cache_dir = ...)} (\code{getOption("dcvar.cache_dir")}), if set.
+\item \code{Sys.getenv("DCVAR_CACHE_DIR")}, if non-empty (propagates automatically
+to child \code{Rscript} and \verb{R CMD check} processes where \code{options()} do not).
+\item \code{file.path(tempdir(), "dcvar-cache")}, the CRAN-compliant session-scoped
+temporary default so package operations never write to user directories
+implicitly.
+}
+
+Call \code{dcvar_cache_dir(persist = TRUE)} (for example in an interactive script
+or \code{.Rprofile}) to opt into a persistent cross-session cache under
+\code{tools::R_user_dir("dcvar", "cache")}, supply a custom \code{path}, or call
+\code{dcvar_cache_dir(persist = FALSE)} to clear \code{options(dcvar.cache_dir = NULL)}
+and fall back to \code{DCVAR_CACHE_DIR} (if set) or the session temporary
+directory.
 }
 \examples{
 dcvar_cache_dir()

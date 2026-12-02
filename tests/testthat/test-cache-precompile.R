@@ -5,11 +5,17 @@
 .snapshot_cache_env <- function() {
   old_opt_cache <- getOption("dcvar.cache_dir")
   old_opt_backend <- getOption("dcvar.backend")
+  old_env_cache <- Sys.getenv("DCVAR_CACHE_DIR", unset = NA_character_)
   old_mem <- as.list(.rstan_model_cache, all.names = TRUE)
   old_hit <- .compile_cache_state$last_hit
 
   function() {
     options(dcvar.cache_dir = old_opt_cache, dcvar.backend = old_opt_backend)
+    if (is.na(old_env_cache)) {
+      Sys.unsetenv("DCVAR_CACHE_DIR")
+    } else {
+      Sys.setenv(DCVAR_CACHE_DIR = old_env_cache)
+    }
     rm(list = ls(envir = .rstan_model_cache, all.names = TRUE), envir = .rstan_model_cache)
     for (nm in names(old_mem)) {
       assign(nm, old_mem[[nm]], envir = .rstan_model_cache)
@@ -22,6 +28,36 @@
       .compile_cache_state$last_hit <- old_hit
     }
   }
+}
+
+.dcvar_rscript_context <- function() {
+  # Under R CMD check / installed runs, load from parent .libPaths(); under dev
+  # pkgload::load_all() runs where the installed package may be absent or older,
+  # load from the source tree via pkgload::load_all().
+  parent_libs <- .libPaths()
+  is_dev_loaded <- !is.null(asNamespace("dcvar")$.__DEVTOOLS__)
+  pkg_source_root <- normalizePath(testthat::test_path("..", ".."), winslash = "/", mustWork = FALSE)
+
+  load_snippet <- if (!is_dev_loaded) {
+    paste(
+      sprintf(".libPaths(%s)", paste(deparse(parent_libs), collapse = "")),
+      "library(dcvar)",
+      sep = "\n"
+    )
+  } else {
+    paste(
+      sprintf(".libPaths(%s)", paste(deparse(parent_libs), collapse = "")),
+      sprintf("pkgload::load_all(%s, quiet = TRUE)", deparse(pkg_source_root)),
+      sep = "\n"
+    )
+  }
+
+  rscript_bin <- file.path(
+    R.home("bin"),
+    if (.Platform$OS.type == "windows") "Rscript.exe" else "Rscript"
+  )
+
+  list(rscript_bin = rscript_bin, load_snippet = load_snippet)
 }
 
 .make_mock_stanmodel <- function(tag = "v1") {
@@ -48,6 +84,7 @@ test_that("dcvar_cache_dir() defaults to session tempdir without touching R_user
   }, add = TRUE)
 
   options(dcvar.cache_dir = NULL)
+  Sys.unsetenv("DCVAR_CACHE_DIR")
 
   active <- dcvar_cache_dir()
   expect_equal(active, .normalize_cache_path(file.path(tempdir(), "dcvar-cache")))
@@ -126,6 +163,128 @@ test_that("dcvar_cache_dir() validates path, persist, and existing files", {
 
   options(dcvar.cache_dir = "")
   expect_error(dcvar_cache_dir(), "dcvar.cache_dir")
+})
+
+test_that("dcvar_cache_dir() honors DCVAR_CACHE_DIR fallback, precedence, and persist = FALSE", {
+  restore <- .snapshot_cache_env()
+  on.exit(restore(), add = TRUE)
+
+  tmp_root <- tempfile("dcvar-env-fallback-")
+  dir.create(tmp_root)
+  on.exit(unlink(tmp_root, recursive = TRUE), add = TRUE)
+
+  env_dir <- file.path(tmp_root, "env-cache")
+  opt_dir <- file.path(tmp_root, "opt-cache")
+
+  # 1. Empty or whitespace-only DCVAR_CACHE_DIR falls back to tempdir()
+  options(dcvar.cache_dir = NULL)
+  Sys.setenv(DCVAR_CACHE_DIR = "   ")
+  expect_equal(
+    dcvar_cache_dir(),
+    .normalize_cache_path(file.path(tempdir(), "dcvar-cache"))
+  )
+
+  # 2. Non-empty DCVAR_CACHE_DIR is trimmed and normalized without creating dir eagerly
+  Sys.setenv(DCVAR_CACHE_DIR = paste0("  ", env_dir, "/  "))
+  expect_equal(dcvar_cache_dir(), .normalize_cache_path(env_dir))
+  expect_false(dir.exists(env_dir))
+
+  # 3. Default compilation uses DCVAR_CACHE_DIR when options(dcvar.cache_dir) is NULL
+  stan_file <- file.path(tmp_root, "mini.stan")
+  writeLines("parameters { real y; } model { y ~ std_normal(); }", stan_file)
+  compile_calls <- 0L
+  testthat::local_mocked_bindings(
+    .invoke_rstan_stan_model = function(stan_file, include_path) {
+      compile_calls <<- compile_calls + 1L
+      .make_mock_stanmodel(paste0("env-", compile_calls))
+    }
+  )
+
+  m1 <- .compile_model_backend(stan_file, backend = "rstan", quiet = TRUE)
+  expect_equal(compile_calls, 1L)
+  expect_equal(m1$mock_tag, "env-1")
+  expect_length(list.files(env_dir, pattern = "_rstan\\.rds$"), 1L)
+
+  rm(list = ls(envir = .rstan_model_cache, all.names = TRUE), envir = .rstan_model_cache)
+  m2 <- .compile_model_backend(stan_file, backend = "rstan", quiet = TRUE)
+  expect_equal(compile_calls, 1L)
+  expect_equal(m2$mock_tag, "env-1")
+  expect_true(.compile_cache_state$last_hit)
+
+  # 4. options(dcvar.cache_dir) takes precedence over DCVAR_CACHE_DIR
+  regular_file <- file.path(tmp_root, "not-a-dir")
+  writeLines("hello", regular_file)
+  Sys.setenv(DCVAR_CACHE_DIR = regular_file)
+  configured_opt <- dcvar_cache_dir(opt_dir)
+  expect_equal(configured_opt, .normalize_cache_path(opt_dir))
+  expect_equal(dcvar_cache_dir(), configured_opt)
+
+  # 5. dcvar_cache_dir(persist = FALSE) clears option and falls back to env or tempdir
+  Sys.setenv(DCVAR_CACHE_DIR = env_dir)
+  reset_to_env <- dcvar_cache_dir(persist = FALSE)
+  expect_null(getOption("dcvar.cache_dir"))
+  expect_equal(reset_to_env, .normalize_cache_path(env_dir))
+
+  dcvar_cache_dir(opt_dir)
+  Sys.unsetenv("DCVAR_CACHE_DIR")
+  reset_to_tmp <- dcvar_cache_dir(persist = FALSE)
+  expect_null(getOption("dcvar.cache_dir"))
+  expect_equal(reset_to_tmp, .normalize_cache_path(file.path(tempdir(), "dcvar-cache")))
+})
+
+test_that("dcvar_cache_dir() rejects invalid DCVAR_CACHE_DIR values", {
+  restore <- .snapshot_cache_env()
+  on.exit(restore(), add = TRUE)
+
+  regular_file <- tempfile("dcvar-invalid-env-")
+  writeLines("not a directory", regular_file)
+  on.exit(unlink(regular_file), add = TRUE)
+
+  options(dcvar.cache_dir = NULL)
+  Sys.setenv(DCVAR_CACHE_DIR = regular_file)
+
+  expect_error(dcvar_cache_dir(), "DCVAR_CACHE_DIR.*points to an existing file")
+  expect_error(.default_cache_dir(), "DCVAR_CACHE_DIR.*points to an existing file")
+})
+
+test_that("DCVAR_CACHE_DIR propagates into fresh Rscript --vanilla child processes", {
+  restore <- .snapshot_cache_env()
+  on.exit(restore(), add = TRUE)
+
+  tmp_root <- tempfile("dcvar-subproc-env-")
+  dir.create(tmp_root)
+  on.exit(unlink(tmp_root, recursive = TRUE), add = TRUE)
+
+  parent_opt_dir <- file.path(tmp_root, "parent-opt")
+  child_env_dir <- file.path(tmp_root, "child-env")
+  child_opt_dir <- file.path(tmp_root, "child-opt")
+  dir.create(parent_opt_dir)
+
+  options(dcvar.cache_dir = parent_opt_dir)
+  Sys.setenv(DCVAR_CACHE_DIR = child_env_dir)
+
+  ctx <- .dcvar_rscript_context()
+  child_script <- file.path(tmp_root, "check_env_cache.R")
+  writeLines(
+    c(
+      ctx$load_snippet,
+      "stopifnot(is.null(getOption('dcvar.cache_dir')))",
+      sprintf("expected_env <- %s", deparse(.normalize_cache_path(child_env_dir))),
+      "stopifnot(identical(dcvar_cache_dir(), expected_env))",
+      sprintf("child_opt <- dcvar_cache_dir(%s)", deparse(child_opt_dir)),
+      "stopifnot(!identical(child_opt, expected_env))",
+      "stopifnot(identical(dcvar_cache_dir(), child_opt))",
+      "stopifnot(identical(dcvar_cache_dir(persist = FALSE), expected_env))",
+      "stopifnot(is.null(getOption('dcvar.cache_dir')))",
+      "cat('CHILD_ENV_OK\\n')"
+    ),
+    child_script
+  )
+
+  out <- system2(ctx$rscript_bin, c("--vanilla", child_script), stdout = TRUE, stderr = TRUE)
+  status <- attr(out, "status") %||% 0L
+  expect_equal(status, 0L, info = paste(out, collapse = "\n"))
+  expect_true(any(grepl("CHILD_ENV_OK", out)), info = paste(out, collapse = "\n"))
 })
 
 
@@ -660,32 +819,9 @@ test_that("rstan compiled model persists across fresh Rscript --vanilla sessions
   )
   on.exit(unlink(tmp_root, recursive = TRUE), add = TRUE)
 
-  # Determine how child Rscript --vanilla processes should load the current dcvar code:
-  # under R CMD check / installed runs, load from parent .libPaths(); under dev
-  # pkgload::load_all() runs where the installed package may be absent or older,
-  # load from the source tree via pkgload::load_all().
-  parent_libs <- .libPaths()
-  is_dev_loaded <- !is.null(asNamespace("dcvar")$.__DEVTOOLS__)
-  pkg_source_root <- normalizePath(testthat::test_path("..", ".."), winslash = "/", mustWork = FALSE)
-
-  load_snippet <- if (!is_dev_loaded) {
-    paste(
-      sprintf(".libPaths(%s)", paste(deparse(parent_libs), collapse = "")),
-      "library(dcvar)",
-      sep = "\n"
-    )
-  } else {
-    paste(
-      sprintf(".libPaths(%s)", paste(deparse(parent_libs), collapse = "")),
-      sprintf("pkgload::load_all(%s, quiet = TRUE)", deparse(pkg_source_root)),
-      sep = "\n"
-    )
-  }
-
-  rscript_bin <- file.path(
-    R.home("bin"),
-    if (.Platform$OS.type == "windows") "Rscript.exe" else "Rscript"
-  )
+  ctx <- .dcvar_rscript_context()
+  load_snippet <- ctx$load_snippet
+  rscript_bin <- ctx$rscript_bin
 
   # Subprocess 1: compile minimal Stan model from scratch into tmp_cache
   script_1 <- file.path(tmp_root, "subproc_compile.R")

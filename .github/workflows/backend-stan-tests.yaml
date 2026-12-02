@@ -30,10 +30,10 @@ jobs:
             test_filter: "fit-(constant|dcvar|hmm)|convergence|extract|predict|plot|pit|interpret|loo-compare|as-data-frame|reproducibility|applicability|validation-edges|cache-precompile"
             install_cmdstan: false
           - group: rstan-extended
-            test_filter: "fit-tv|fit-sem|sem-naive|fit-multilevel|multilevel-exponential|fit-mixed|constant-clayton|dcvar-dynamic-equivalence|covariate|hmm-switching|causal-sem"
+            test_filter: "fit-tv|fit-sem|sem-naive|fit-multilevel|multilevel-exponential|fit-mixed|constant-clayton|dcvar-dynamic-equivalence|covariate|hmm-switching|causal-sem|within-chain-threading"
             install_cmdstan: false
           - group: cmdstanr
-            test_filter: "fit-cmdstanr|stan-utils|hmm-switching|dcvar-dynamic-equivalence|causal-sem-fit"
+            test_filter: "fit-cmdstanr|stan-utils|hmm-switching|dcvar-dynamic-equivalence|causal-sem-fit|within-chain-threading"
             install_cmdstan: true
 
     env:
@@ -85,11 +85,20 @@ jobs:
           )
         shell: Rscript {0}
 
+      - name: Cache CmdStan installation
+        if: ${{ matrix.config.install_cmdstan }}
+        uses: actions/cache@v6
+        with:
+          path: ~/.cmdstan
+          key: cmdstan-v1-${{ runner.os }}-${{ env.ImageOS }}
+
       - name: Install CmdStan
         if: ${{ matrix.config.install_cmdstan }}
         run: |
           cmdstanr::check_cmdstan_toolchain(fix = TRUE)
-          cmdstanr::install_cmdstan(cores = 2, quiet = TRUE)
+          if (is.null(cmdstanr::cmdstan_version(error_on_NA = FALSE))) {
+            cmdstanr::install_cmdstan(cores = 2, quiet = TRUE)
+          }
           cat(
             paste0("CMDSTAN=", cmdstanr::cmdstan_path(), "\n"),
             file = Sys.getenv("GITHUB_ENV"),
@@ -97,7 +106,53 @@ jobs:
           )
         shell: Rscript {0}
 
+      - name: Compute Stan ABI cache key
+        id: stan-abi
+        env:
+          INSTALL_CMDSTAN: ${{ matrix.config.install_cmdstan }}
+        run: |
+          pkgs <- c("rstan", "StanHeaders", "RcppEigen", "Rcpp", "RcppParallel", "BH")
+          vers <- vapply(
+            pkgs,
+            function(p) tryCatch(as.character(utils::packageVersion(p)), error = function(e) "unknown"),
+            character(1)
+          )
+          r_minor <- paste0(R.version$major, ".", strsplit(as.character(R.version$minor), "\\.")[[1L]][1L])
+          cmdstan_ver <- if (identical(Sys.getenv("INSTALL_CMDSTAN"), "true")) {
+            v <- tryCatch(cmdstanr::cmdstan_version(error_on_NA = FALSE), error = function(e) NULL)
+            if (is.null(v)) "none" else as.character(v)
+          } else {
+            "none"
+          }
+          cmdstanr_ver <- if (identical(Sys.getenv("INSTALL_CMDSTAN"), "true")) {
+            tryCatch(as.character(utils::packageVersion("cmdstanr")), error = function(e) "none")
+          } else {
+            "none"
+          }
+          abi <- rlang::hash(c(
+            paste0("r:", r_minor),
+            paste0("platform:", R.version$platform),
+            paste0("image_os:", Sys.getenv("ImageOS", unset = "")),
+            paste0(pkgs, ":", vers),
+            paste0("cmdstanr:", cmdstanr_ver),
+            paste0("cmdstan:", cmdstan_ver)
+          ))
+          cat("Stan ABI cache key:", abi, "\n")
+          cat(paste0("abi=", abi, "\n"), file = Sys.getenv("GITHUB_OUTPUT"), append = TRUE)
+        shell: Rscript {0}
+
+      - name: Cache compiled Stan models
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/dcvar-stan-cache
+          key: stan-backend-v1-${{ runner.os }}-${{ matrix.config.group }}-${{ steps.stan-abi.outputs.abi }}-${{ hashFiles('inst/stan/**') }}
+          restore-keys: |
+            stan-backend-v1-${{ runner.os }}-${{ matrix.config.group }}-${{ steps.stan-abi.outputs.abi }}-
+
+      # runner.temp is only available at step scope (not job-level env).
       - name: Run backend test group
+        env:
+          DCVAR_CACHE_DIR: ${{ runner.temp }}/dcvar-stan-cache
         run: |
           pkgload::load_all(".", quiet = TRUE)
           filter <- Sys.getenv("TESTTHAT_FILTER")

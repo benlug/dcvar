@@ -124,10 +124,15 @@
 
 # -- Model compilation & cache helpers ----------------------------------------
 
-#' Default session-scoped cache directory (CRAN-compliant tempdir default)
+#' Default cache directory (`DCVAR_CACHE_DIR` env var or CRAN-compliant tempdir)
 #' @noRd
-.default_cache_dir <- function() {
-  file.path(tempdir(), "dcvar-cache")
+.default_cache_dir <- function(call = caller_env()) {
+  env_dir <- trimws(Sys.getenv("DCVAR_CACHE_DIR", unset = ""))
+  if (nzchar(env_dir)) {
+    .validate_cache_dir_arg(env_dir, arg_name = "DCVAR_CACHE_DIR", call = call)
+    return(.normalize_cache_path(env_dir))
+  }
+  .normalize_cache_path(file.path(tempdir(), "dcvar-cache"))
 }
 
 #' Validate a cache directory path argument

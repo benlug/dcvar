@@ -32,7 +32,7 @@ The **dcvar** package addresses both points in a Bayesian framework estimated wi
 
 ## Setup and Model Precompilation
 
-`dcvar` uses **rstan** out of the box and also supports **cmdstanr** (`backend = "cmdstanr"`) if you have CmdStan installed:
+`dcvar` uses **rstan** out of the box and also supports [**cmdstanr**](https://mc-stan.org/cmdstanr/) (`backend = "cmdstanr"`) if you have CmdStan installed:
 
 ```{r install, eval = FALSE}
 install.packages("dcvar")
@@ -40,7 +40,7 @@ install.packages("dcvar")
 # Optional: CmdStanR backend
 install.packages(
   "cmdstanr",
-  repos = c("https://mc-stan.org/r-packages/", getOption("repos"))
+  repos = c(paste0("https", "://stan-dev.r-universe.dev"), getOption("repos"))
 )
 cmdstanr::install_cmdstan()
 ```

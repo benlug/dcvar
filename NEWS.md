@@ -185,7 +185,7 @@
   is emitted when families differ across states so the ordering can be verified.
 - These richer configurations are served by a new internal Stan engine,
   `inst/stan/hmm_switching.stan`, selected automatically; the default
-  `dcvar_hmm()` keeps routing to the specialised legacy files, so existing fits
+  `dcvar_hmm()` keeps routing to the specialized legacy files, so existing fits
   and posteriors are unchanged. `dcvar_stan_path("hmm")` is unchanged; pass
   `stan_file = dcvar_stan_path("hmm_switching")` to request the engine explicitly.
 - New `hmm_state_params()` returns the per-state intercepts, effective VAR(1)
@@ -210,7 +210,7 @@
   `dcvar()` and `dcvar_covariate()` keep their signatures, defaults, S3 classes,
   and model strings, and the posteriors are unchanged. The plain (non
   time-varying) `dcvar()` and the no-drift `dcvar_covariate(drift = FALSE)`
-  model continue to use their specialised Stan files unchanged, so no refit is
+  model continue to use their specialized Stan files unchanged, so no refit is
   needed. The covariate model exposes its intercept as `beta_0` exactly as
   before (now a transformed-parameter alias of the sampled `z_rho_init`).
 - `dcvar_stan_path()` continues to return the Stan file matching each exported
@@ -279,7 +279,7 @@
   geometry). `simulate_dcvar()` gains `tv_sigma_k` to generate matching data
   for an exp/gamma time-varying-scale fit.
 - In the generic TV model `shape_gam` is per-dimension (mixed-model
-  convention), unlike the shared scalar in the specialised gamma models.
+  convention), unlike the shared scalar in the specialized gamma models.
   `dcvar_compare()` warns when a TV fit is compared against less heavily
   latent-conditioned fits.
 
@@ -467,12 +467,12 @@
 ## Backward compatibility
 
 - A single `margins` string is unchanged, and an all-identical `margins` vector
-  (such as `c("normal", "normal")`) routes to the existing specialised
+  (such as `c("normal", "normal")`) routes to the existing specialized
   single-family model, so prior results, tests, and the gamma shared-shape
-  parameterisation are preserved exactly.
+  parameterization are preserved exactly.
 - The mixed multilevel and SEM models support all four families per dimension.
   Single-family multilevel and SEM fits keep their existing
-  normal/exponential-only restriction (there is no specialised gamma or
+  normal/exponential-only restriction (there is no specialized gamma or
   skew-normal model for those structures); request the other families through a
   per-variable `margins` vector instead.
 

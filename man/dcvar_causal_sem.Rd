@@ -27,6 +27,8 @@ dcvar_causal_sem(
   max_treedepth = 12,
   seed = NULL,
   cores = NULL,
+  threads_per_chain = NULL,
+  grainsize = NULL,
   refresh = 100,
   init = NULL,
   backend = getOption("dcvar.backend", "auto"),
@@ -85,6 +87,17 @@ be positive. The defaults are 1, 2.5, 1.5, 1, 1, 2.5, 0.5, and 2.}
 \item{seed}{Optional integer seed.}
 
 \item{cores}{Number of parallel chains. \code{NULL} uses the package default.}
+
+\item{threads_per_chain}{Optional positive integer specifying the number of
+threads per chain for within-chain parallel evaluation across persons via
+Stan's \code{reduce_sum()}. Default \code{NULL} (or \code{1}) runs each chain on a single
+thread without task-slicing overhead. When \code{threads_per_chain > 1},
+\code{cmdstanr} compiles with \code{stan_threads = TRUE} and \code{rstan} scopes
+\code{rstan::rstan_options(threads_per_chain = ...)} for the fit.}
+
+\item{grainsize}{Optional positive integer chunk size for \code{reduce_sum()}
+when \code{threads_per_chain > 1}. Default \code{NULL} uses \code{1L}, letting the
+underlying thread scheduler choose adaptive chunk sizes automatically.}
 
 \item{refresh}{Sampler progress interval. Use zero to suppress progress.}
 

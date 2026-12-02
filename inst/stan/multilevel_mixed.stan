@@ -7,6 +7,52 @@ functions {
 #include functions/gaussian_copula_uv.stan
 #include functions/var_residuals.stan
 #include functions/margins.stan
+
+  real multilevel_mixed_partial_sum_lpmf(
+    array[] int slice_idx, int start, int end,
+    int n_time,
+    array[] matrix y,
+    array[] matrix Phi_T,
+    array[] int family,
+    vector skew_direction,
+    vector s_norm,
+    vector sigma_exp_loc,
+    vector rate_exp_loc,
+    vector xi,
+    vector omega,
+    vector alpha,
+    vector mean_gam_loc,
+    vector shape_gam,
+    vector rate_gam_loc,
+    real rho
+  ) {
+    real lp = 0;
+    int slice_len = end - start + 1;
+    for (k in 1:slice_len) {
+      int i = slice_idx[k];
+      for (t in 2:n_time) {
+        row_vector[2] res = y[i][t] - y[i][t - 1] * Phi_T[i];
+        if (family[1] == 1 && family[2] == 1) {
+          lp += normal_lpdf(res[1] | 0, s_norm[1])
+                + normal_lpdf(res[2] | 0, s_norm[2])
+                + gaussian_copula_z_lpdf(to_vector(res ./ s_norm') | rho);
+        } else {
+          vector[2] u;
+          for (j in 1:2) {
+            vector[2] m_eval = margin_const_eval(
+              res[j], j, family[j], skew_direction[j],
+              s_norm, sigma_exp_loc, rate_exp_loc,
+              xi, omega, alpha, mean_gam_loc, shape_gam, rate_gam_loc
+            );
+            lp += m_eval[1];
+            u[j] = m_eval[2];
+          }
+          lp += gaussian_copula_uv_lpdf(u | rho);
+        }
+      }
+    }
+    return lp;
+  }
 }
 
 data {
@@ -21,9 +67,11 @@ data {
   real<lower=0> prior_sigma_sd;
   real<lower=0> prior_rho_sd;
   int<lower=0, upper=1> normal_uses_sigma;
+  int<lower=0> grainsize;
 }
 
 transformed data {
+  array[N] int unit_idx = linspaced_int_array(N, 1, N);
   int n_time_eff = n_time - 1;
   int has_norm = (family[1] == 1 || family[2] == 1);
   int has_exp  = (family[1] == 2 || family[2] == 2);
@@ -113,27 +161,20 @@ model {
     }
   }
 
-  for (i in 1:N) {
-    for (t in 2:n_time) {
-      row_vector[2] res = y[i][t] - y[i][t - 1] * Phi_T[i];
-      if (family[1] == 1 && family[2] == 1) {
-        target += normal_lpdf(res[1] | 0, s_norm[1])
-                  + normal_lpdf(res[2] | 0, s_norm[2])
-                  + gaussian_copula_z_lpdf(to_vector(res ./ s_norm') | rho);
-      } else {
-        vector[2] u;
-        for (j in 1:2) {
-          vector[2] m_eval = margin_const_eval(
-            res[j], j, family[j], skew_direction[j],
-            s_norm, sigma_exp_loc, rate_exp_loc,
-            xi, omega, alpha, mean_gam_loc, shape_gam, rate_gam_loc
-          );
-          target += m_eval[1];
-          u[j] = m_eval[2];
-        }
-        target += gaussian_copula_uv_lpdf(u | rho);
-      }
-    }
+  if (grainsize > 0) {
+    target += reduce_sum(
+      multilevel_mixed_partial_sum_lpmf, unit_idx, grainsize,
+      n_time, y, Phi_T, family, skew_direction,
+      s_norm, sigma_exp_loc, rate_exp_loc,
+      xi, omega, alpha, mean_gam_loc, shape_gam, rate_gam_loc, rho
+    );
+  } else {
+    target += multilevel_mixed_partial_sum_lpmf(
+      unit_idx | 1, N,
+      n_time, y, Phi_T, family, skew_direction,
+      s_norm, sigma_exp_loc, rate_exp_loc,
+      xi, omega, alpha, mean_gam_loc, shape_gam, rate_gam_loc, rho
+    );
   }
 }
 

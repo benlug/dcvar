@@ -158,7 +158,9 @@ prepare_causal_sem_data <- function(data, model, treatment, control = 0,
     stan_data[[role_fields[[role]]]] <- as.numeric(value)
   }
   stan_data <- c(stan_data, .causal_sem_stan_priors(priors, validated = TRUE), list(
-    prior_only = as.integer(prior_only), target_weights = target_weights
+    prior_only = as.integer(prior_only),
+    target_weights = target_weights,
+    grainsize = 0L
   ))
   list(stan_data = stan_data, meta = list(
     model = model, roles = roles, indicators = indicators,

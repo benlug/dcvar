@@ -12,6 +12,15 @@
 #' @param max_treedepth Maximum tree depth.
 #' @param seed Optional integer seed.
 #' @param cores Number of parallel chains. `NULL` uses the package default.
+#' @param threads_per_chain Optional positive integer specifying the number of
+#'   threads per chain for within-chain parallel evaluation across persons via
+#'   Stan's `reduce_sum()`. Default `NULL` (or `1`) runs each chain on a single
+#'   thread without task-slicing overhead. When `threads_per_chain > 1`,
+#'   `cmdstanr` compiles with `stan_threads = TRUE` and `rstan` scopes
+#'   `rstan::rstan_options(threads_per_chain = ...)` for the fit.
+#' @param grainsize Optional positive integer chunk size for `reduce_sum()`
+#'   when `threads_per_chain > 1`. Default `NULL` uses `1L`, letting the
+#'   underlying thread scheduler choose adaptive chunk sizes automatically.
 #' @param refresh Sampler progress interval. Use zero to suppress progress.
 #' @param init Initial values accepted by the selected backend. `NULL` uses
 #'   small random starts and ordered thresholds.
@@ -61,13 +70,16 @@ dcvar_causal_sem <- function(data, model, treatment, control = 0, treated = 1,
                              prior_only = FALSE, chains = 4,
                              iter_warmup = 1000, iter_sampling = 1000,
                              adapt_delta = 0.95, max_treedepth = 12,
-                             seed = NULL, cores = NULL, refresh = 100,
+                             seed = NULL, cores = NULL,
+                             threads_per_chain = NULL, grainsize = NULL,
+                             refresh = 100,
                              init = NULL,
                              backend = getOption("dcvar.backend", "auto"), ...) {
   backend <- .resolve_backend(backend)
   .validate_sampling_args(chains, iter_warmup, iter_sampling,
                           adapt_delta, max_treedepth,
                           seed = seed, refresh = refresh)
+  threading <- .resolve_threading_args(threads_per_chain, grainsize)
   prepared <- prepare_causal_sem_data(
     data = data, model = model, treatment = treatment, control = control,
     treated = treated, outcome = outcome, covariate = covariate,
@@ -78,9 +90,11 @@ dcvar_causal_sem <- function(data, model, treatment, control = 0, treated = 1,
   )
   cores_resolved <- .normalize_cores(cores, chains)
   stan_file <- .causal_sem_stan_path(prepared$meta$model)
-  sampled <- .execute_stan_fit(
+  exec_stan_data <- prepared$stan_data
+  exec_stan_data$grainsize <- threading$grainsize
+  sampled <- .execute_threaded_stan_fit(
     stan_file = stan_file,
-    stan_data = prepared$stan_data,
+    stan_data = exec_stan_data,
     backend = backend,
     chains = chains,
     iter_warmup = iter_warmup,
@@ -92,6 +106,8 @@ dcvar_causal_sem <- function(data, model, treatment, control = 0, treated = 1,
     init = init,
     default_init_fn = .causal_sem_init(prepared$stan_data, prepared$meta$model),
     refresh = refresh,
+    threads_per_chain = threading$threads_per_chain,
+    stan_threads = threading$use_threads,
     ...
   )
   out <- new_dcvar_causal_sem_fit(

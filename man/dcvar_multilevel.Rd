@@ -28,6 +28,8 @@ dcvar_multilevel(
   max_treedepth = 14,
   seed = NULL,
   cores = NULL,
+  threads_per_chain = NULL,
+  grainsize = NULL,
   refresh = 500,
   init = NULL,
   stan_file = NULL,
@@ -102,6 +104,17 @@ scales.}
 the default per-chain initial values, so repeated fits are reproducible.}
 
 \item{cores}{Number of parallel chains.}
+
+\item{threads_per_chain}{Optional positive integer specifying the number of
+threads per chain for within-chain parallel evaluation across units via
+Stan's \code{reduce_sum()}. Default \code{NULL} (or \code{1}) runs each chain on a single
+thread without task-slicing overhead. When \code{threads_per_chain > 1},
+\code{cmdstanr} compiles with \code{stan_threads = TRUE} and \code{rstan} scopes
+\code{rstan::rstan_options(threads_per_chain = ...)} for the fit.}
+
+\item{grainsize}{Optional positive integer chunk size for \code{reduce_sum()}
+when \code{threads_per_chain > 1}. Default \code{NULL} uses \code{1L}, letting the
+underlying thread scheduler choose adaptive chunk sizes automatically.}
 
 \item{refresh}{How often to print progress.}
 

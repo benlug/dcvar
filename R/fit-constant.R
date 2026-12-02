@@ -11,8 +11,8 @@
 #'   `c("normal", "exponential")`). Each entry is one of `"normal"` (default),
 #'   `"exponential"`, `"skew_normal"`, or `"gamma"`. When the two entries
 #'   differ the fit uses a generic mixed-margins Stan model; identical entries
-#'   are equivalent to the scalar form and reuse the specialised single-family
-#'   model. Mixed margins are supported with the Gaussian copula, and (for
+#'   are equivalent to the scalar form (using the specialized single-family
+#'   model for `"gamma"` and the unified engine otherwise). Mixed margins are supported with the Gaussian copula, and (for
 #'   `dcvar_constant`) additionally with the Clayton copula.
 #' @param copula Character string specifying the copula family. One of
 #'   `"gaussian"` (default) or `"clayton"`. Clayton is currently available with

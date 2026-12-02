@@ -4,7 +4,7 @@
 
 #' Plot and compare multiple rho trajectory shapes
 #'
-#' Visualises several named trajectory scenarios side by side for comparison.
+#' Visualizes several named trajectory scenarios side by side for comparison.
 #'
 #' @param n_time Number of time points.
 #' @param scenarios Character vector of scenario names (see [rho_scenario()]).

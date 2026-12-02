@@ -46,8 +46,8 @@ per-variable (mixed) margin (for example
 \code{c("normal", "exponential")}). Each entry is one of \code{"normal"} (default),
 \code{"exponential"}, \code{"skew_normal"}, or \code{"gamma"}. When the two entries
 differ the fit uses a generic mixed-margins Stan model; identical entries
-are equivalent to the scalar form and reuse the specialised single-family
-model. Mixed margins are supported with the Gaussian copula, and (for
+are equivalent to the scalar form (using the specialized single-family
+model for \code{"gamma"} and the unified engine otherwise). Mixed margins are supported with the Gaussian copula, and (for
 \code{dcvar_constant}) additionally with the Clayton copula.}
 
 \item{copula}{Character string specifying the copula family. One of

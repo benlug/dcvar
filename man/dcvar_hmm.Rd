@@ -91,7 +91,7 @@ cause an error because they break VAR(1) time series adjacency. Set to
 
 \item{adapt_delta}{Target acceptance rate (default: 0.99). The DC-VAR model
 uses a lower default than \code{dcvar_constant()} (0.999) because the
-non-centered parameterisation already handles posterior geometry well.}
+non-centered parameterization already handles posterior geometry well.}
 
 \item{max_treedepth}{Maximum tree depth (default: 12).}
 
@@ -161,6 +161,6 @@ hmm_states(fit)
 \seealso{
 \code{\link[=dcvar]{dcvar()}} for the smooth time-varying model,
 \code{\link[=dcvar_constant]{dcvar_constant()}} for the time-invariant baseline,
-\code{\link[=hmm_states]{hmm_states()}} for state extraction, \code{\link[=plot_hmm_states]{plot_hmm_states()}} for visualisation,
+\code{\link[=hmm_states]{hmm_states()}} for state extraction, \code{\link[=plot_hmm_states]{plot_hmm_states()}} for visualization,
 \code{\link[=dcvar_compare]{dcvar_compare()}} for LOO-CV model comparison.
 }

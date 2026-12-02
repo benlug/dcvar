@@ -25,7 +25,7 @@ used by any requested scenario produce a warning.}
 A ggplot object.
 }
 \description{
-Visualises several named trajectory scenarios side by side for comparison.
+Visualizes several named trajectory scenarios side by side for comparison.
 }
 \examples{
 plot_trajectories(100)

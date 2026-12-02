@@ -40,7 +40,7 @@ install.packages("dcvar")
 # Optional: CmdStanR backend
 install.packages(
   "cmdstanr",
-  repos = c("https://stan-dev.r-universe.dev", getOption("repos"))
+  repos = c("https://mc-stan.org/r-packages/", getOption("repos"))
 )
 cmdstanr::install_cmdstan()
 ```

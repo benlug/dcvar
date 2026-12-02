@@ -40,7 +40,7 @@ print.dcvar_causal_sem_fit <- function(x, ...) {
   invisible(x)
 }
 
-#' @describeIn dcvar_causal_sem_fit-methods Summarise parameters and effects.
+#' @describeIn dcvar_causal_sem_fit-methods Summarize parameters and effects.
 #' @export
 summary.dcvar_causal_sem_fit <- function(object, level = 0.95, ...) {
   .validate_interval_level(level, "level")

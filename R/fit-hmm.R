@@ -50,7 +50,7 @@
 #'
 #' @seealso [dcvar()] for the smooth time-varying model,
 #'   [dcvar_constant()] for the time-invariant baseline,
-#'   [hmm_states()] for state extraction, [plot_hmm_states()] for visualisation,
+#'   [hmm_states()] for state extraction, [plot_hmm_states()] for visualization,
 #'   [dcvar_compare()] for LOO-CV model comparison.
 #' @export
 #'

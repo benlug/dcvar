@@ -52,7 +52,7 @@ reference:
       - applicability_check
 
   - title: Plotting
-    desc: Visualise model results.
+    desc: Visualize model results.
     contents:
       - plot_rho
       - plot_phi

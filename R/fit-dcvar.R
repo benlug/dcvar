@@ -1,7 +1,7 @@
 #' Fit the DC-VAR model
 #'
 #' Fits a Dynamic Copula VAR(1) model with time-varying correlation following
-#' a random walk on the Fisher-z scale. Uses non-centered parameterisation
+#' a random walk on the Fisher-z scale. Uses non-centered parameterization
 #' for efficient HMC sampling.
 #'
 #' Beyond the always time-varying correlation, the VAR coefficients and the
@@ -43,8 +43,9 @@
 #'   per-variable (mixed) margin, e.g. `c("normal", "exponential")`. Each entry
 #'   is one of `"normal"` (default), `"exponential"`, `"skew_normal"`, or
 #'   `"gamma"`. When the two entries differ the fit uses a generic
-#'   mixed-margins Stan model under the Gaussian copula; identical entries reuse
-#'   the specialised single-family model.
+#'   mixed-margins Stan model under the Gaussian copula; identical entries are
+#'   equivalent to the scalar form (using the specialized single-family model
+#'   for `"gamma"` and the unified dynamic engine otherwise).
 #' @param skew_direction Integer vector of length 2 indicating skew direction
 #'   for asymmetric margins. Each element must be `1` (right-skewed) or `-1`
 #'   (left-skewed). Required whenever any dimension uses an `"exponential"` or
@@ -62,7 +63,7 @@
 #' @param tv_phi Selects which VAR(1) coefficients evolve as independent
 #'   random walks around the constant baseline `Phi`. Either a logical
 #'   (`TRUE` = all four, `FALSE` = none, the default) or a character selector:
-#'   `"ar"` (the autoregressive effects phi11, phi22 -- e.g. for modelling
+#'   `"ar"` (the autoregressive effects phi11, phi22 -- e.g. for modeling
 #'   changing emotional inertia / critical slowing down), `"cross"` (the
 #'   cross-lagged effects phi12, phi21), or specific names from
 #'   `c("phi11", "phi12", "phi21", "phi22")`.
@@ -85,7 +86,7 @@
 #' @param iter_sampling Sampling iterations per chain (default: 4000).
 #' @param adapt_delta Target acceptance rate (default: 0.99). The DC-VAR model
 #'   uses a lower default than `dcvar_constant()` (0.999) because the
-#'   non-centered parameterisation already handles posterior geometry well.
+#'   non-centered parameterization already handles posterior geometry well.
 #' @param max_treedepth Maximum tree depth (default: 12).
 #' @param seed Random seed. When supplied, it seeds both the Stan sampler and
 #'   the default per-chain initial values, so repeated fits are reproducible.

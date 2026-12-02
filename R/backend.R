@@ -213,8 +213,9 @@
                              rcppeigen_version = .pkg_version_string("RcppEigen"),
                              rcpp_version = .pkg_version_string("Rcpp"),
                              rcppparallel_version = .pkg_version_string("RcppParallel"),
-                             bh_version = .pkg_version_string("BH")) {
-  hash(c(
+                             bh_version = .pkg_version_string("BH"),
+                             stan_threads = FALSE) {
+  parts <- c(
     paste0("stan_hash:", stan_hash),
     paste0("platform:", platform),
     paste0("r_version:", r_version),
@@ -224,7 +225,11 @@
     paste0("rcpp:", rcpp_version),
     paste0("rcppparallel:", rcppparallel_version),
     paste0("bh:", bh_version)
-  ))
+  )
+  if (isTRUE(stan_threads)) {
+    parts <- c(parts, "stan_threads:TRUE")
+  }
+  hash(parts)
 }
 
 #' Build the disk cache `.rds` path for a compiled rstan model
@@ -241,12 +246,19 @@
 
 #' Build the disk cache executable basename for cmdstanr
 #' @noRd
-.cmdstanr_cache_key <- function(stan_hash) {
-  cmdstan_ver <- tryCatch(
-    gsub("[^A-Za-z0-9._-]", "_", as.character(cmdstanr::cmdstan_version())),
-    error = \(e) "unknown"
-  )
-  paste0(stan_hash, "_cmdstanr_", cmdstan_ver)
+.cmdstanr_cache_key <- function(stan_hash,
+                                cmdstan_ver = NULL,
+                                stan_threads = FALSE) {
+  if (is.null(cmdstan_ver)) {
+    cmdstan_ver <- tryCatch(
+      gsub("[^A-Za-z0-9._-]", "_", as.character(cmdstanr::cmdstan_version())),
+      error = \(e) "unknown"
+    )
+  } else {
+    cmdstan_ver <- gsub("[^A-Za-z0-9._-]", "_", as.character(cmdstan_ver))
+  }
+  suffix <- if (isTRUE(stan_threads)) "_threads" else ""
+  paste0(stan_hash, "_cmdstanr_", cmdstan_ver, suffix)
 }
 
 #' Identify dcvar-created compilation cache artifacts by filename
@@ -263,6 +275,7 @@
 #' Check whether a Stan source file already has a cache entry
 #' @noRd
 .is_stan_file_cached <- function(stan_file, backend, cache_dir,
+                                 stan_threads = FALSE,
                                  call = caller_env()) {
   cache_dir <- .normalize_cache_path(cache_dir)
   include_path <- .stan_include_paths(
@@ -273,17 +286,16 @@
 
   switch(backend,
     rstan = {
-      cache_key <- .rstan_cache_key(stan_hash)
+      cache_key <- .rstan_cache_key(stan_hash, stan_threads = stan_threads)
       mem_key <- .rstan_mem_key(cache_dir, cache_key)
       rds_file <- .rstan_cache_path(cache_dir, cache_key)
       exists(mem_key, envir = .rstan_model_cache, inherits = FALSE) ||
         file.exists(rds_file)
     },
     cmdstanr = {
-      cache_key <- .cmdstanr_cache_key(stan_hash)
+      cache_key <- .cmdstanr_cache_key(stan_hash, stan_threads = stan_threads)
       exe_file <- .compiled_exe_path(cache_dir, cache_key)
-      file.exists(exe_file) &&
-        (!file.exists(stan_file) || isTRUE(file.mtime(exe_file) >= file.mtime(stan_file)))
+      file.exists(exe_file)
     },
     FALSE
   )
@@ -310,6 +322,8 @@
 #' @param cache_dir Writable directory for caching compiled models.
 #' @param force_recompile Logical; bypass cache.
 #' @param quiet Logical; suppress compiler output.
+#' @param stan_threads Logical; compile with within-chain threading support.
+#' @param threads_per_chain Optional integer thread count per chain.
 #' @param call Caller environment for error reporting.
 #' @return A compiled model object (class depends on backend).
 #' @noRd
@@ -318,6 +332,8 @@
                                    cache_dir = getOption("dcvar.cache_dir", .default_cache_dir()),
                                    force_recompile = FALSE,
                                    quiet = FALSE,
+                                   stan_threads = FALSE,
+                                   threads_per_chain = NULL,
                                    call = caller_env()) {
   if (!is.character(stan_file) || length(stan_file) != 1L || is.na(stan_file) ||
       !file.exists(stan_file)) {
@@ -334,9 +350,13 @@
 
   switch(backend,
     rstan = .compile_rstan(stan_file, include_path, cache_dir, stan_hash,
-                           force_recompile, quiet),
+                           force_recompile, quiet,
+                           stan_threads = stan_threads,
+                           threads_per_chain = threads_per_chain),
     cmdstanr = .compile_cmdstanr(stan_file, include_path, cache_dir, stan_hash,
-                                 force_recompile, quiet, call = call)
+                                 force_recompile, quiet,
+                                 stan_threads = stan_threads,
+                                 call = call)
   )
 }
 
@@ -468,12 +488,55 @@
   }, error = \(e) FALSE)
 }
 
+#' Scope rstan within-chain thread settings while preserving session state
+#' @noRd
+.with_rstan_threads <- function(threads_per_chain, expr) {
+  if (is.null(threads_per_chain) || threads_per_chain <= 1L ||
+      !requireNamespace("rstan", quietly = TRUE)) {
+    return(force(expr))
+  }
+
+  old_env <- Sys.getenv("STAN_NUM_THREADS", unset = NA_character_)
+  old_opt <- tryCatch(rstan::rstan_options("threads_per_chain"), error = \(e) 1L)
+  on.exit({
+    if (is.numeric(old_opt) && length(old_opt) == 1L &&
+        is.finite(old_opt) && old_opt >= 1L) {
+      tryCatch(
+        rstan::rstan_options(threads_per_chain = as.integer(old_opt)),
+        error = \(e) NULL
+      )
+    }
+    if (is.na(old_env)) {
+      Sys.unsetenv("STAN_NUM_THREADS")
+    } else {
+      Sys.setenv(STAN_NUM_THREADS = old_env)
+    }
+  }, add = TRUE)
+
+  n_threads <- as.integer(threads_per_chain)
+  rstan::rstan_options(threads_per_chain = n_threads)
+  Sys.setenv(STAN_NUM_THREADS = as.character(n_threads))
+
+  force(expr)
+}
+
 #' @noRd
 .compile_rstan <- function(stan_file, include_path, cache_dir, stan_hash,
-                           force_recompile, quiet) {
-  cache_key <- .rstan_cache_key(stan_hash)
+                           force_recompile, quiet,
+                           stan_threads = FALSE,
+                           threads_per_chain = NULL) {
+  # rstan::stanc() emits #define RSTAN_THREADING and init_threadpool_tbb() only
+  # when rstan_options("threads_per_chain") > 1L at compile time, and
+  # init_threadpool_tbb() initializes a static tbb::global_control from
+  # STAN_NUM_THREADS at dyn.load() (@mk_cppmodule) time.
+  cache_key <- .rstan_cache_key(stan_hash, stan_threads = stan_threads)
   mem_key <- .rstan_mem_key(cache_dir, cache_key)
   rds_file <- .rstan_cache_path(cache_dir, cache_key)
+  compile_threads <- if (isTRUE(stan_threads)) {
+    max(2L, as.integer(threads_per_chain %||% 2L))
+  } else {
+    NULL
+  }
 
   if (!force_recompile && exists(mem_key, envir = .rstan_model_cache, inherits = FALSE)) {
     cached_mem <- get(mem_key, envir = .rstan_model_cache, inherits = FALSE)
@@ -492,7 +555,10 @@
     if (inherits(cached_model, "stanmodel")) {
       dso_ok <- if (isS4(cached_model)) {
         tryCatch({
-          suppressWarnings(cached_model@mk_cppmodule(cached_model))
+          .with_rstan_threads(
+            compile_threads,
+            suppressWarnings(cached_model@mk_cppmodule(cached_model))
+          )
           TRUE
         }, error = function(e) FALSE)
       } else {
@@ -509,7 +575,7 @@
 
   .compile_cache_state$last_hit <- FALSE
   compile_call <- function() {
-    .invoke_rstan_stan_model(stan_file, include_path)
+    .with_rstan_threads(compile_threads, .invoke_rstan_stan_model(stan_file, include_path))
   }
   model <- if (isTRUE(quiet)) suppressMessages(compile_call()) else compile_call()
 
@@ -523,11 +589,14 @@
 #' Invoke cmdstanr::cmdstan_model (internal seam for testing)
 #' @noRd
 .invoke_cmdstanr_model <- function(stan_file, exe_file, include_path,
-                                   force_recompile, quiet) {
+                                   force_recompile, quiet,
+                                   stan_threads = FALSE) {
+  cpp_options <- if (isTRUE(stan_threads)) list(stan_threads = TRUE) else list()
   cmdstanr::cmdstan_model(
     stan_file = stan_file,
     exe_file = exe_file,
     include_paths = include_path,
+    cpp_options = cpp_options,
     force_recompile = force_recompile,
     quiet = quiet
   )
@@ -536,26 +605,42 @@
 
 #' @noRd
 .compile_cmdstanr <- function(stan_file, include_path, cache_dir, stan_hash,
-                              force_recompile, quiet, call = caller_env()) {
+                              force_recompile, quiet,
+                              stan_threads = FALSE,
+                              call = caller_env()) {
   .resolve_backend("cmdstanr", call = call)
 
   if (!dir.exists(cache_dir)) {
     dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
   }
 
-  cache_key <- .cmdstanr_cache_key(stan_hash)
+  cache_key <- .cmdstanr_cache_key(stan_hash, stan_threads = stan_threads)
   exe_file <- .compiled_exe_path(cache_dir, cache_key)
-  .compile_cache_state$last_hit <- !force_recompile &&
-    file.exists(exe_file) &&
-    (!file.exists(stan_file) || isTRUE(file.mtime(exe_file) >= file.mtime(stan_file)))
+  was_cached <- !force_recompile && file.exists(exe_file)
+  if (was_cached && file.exists(stan_file) &&
+      isTRUE(file.mtime(exe_file) < file.mtime(stan_file))) {
+    tryCatch(Sys.setFileTime(exe_file, Sys.time()), error = \(e) FALSE)
+  }
+  .compile_cache_state$last_hit <- was_cached
 
-  .invoke_cmdstanr_model(
-    stan_file = stan_file,
-    exe_file = exe_file,
-    include_path = include_path,
-    force_recompile = force_recompile,
-    quiet = quiet
-  )
+  if (isTRUE(stan_threads)) {
+    .invoke_cmdstanr_model(
+      stan_file = stan_file,
+      exe_file = exe_file,
+      include_path = include_path,
+      force_recompile = force_recompile,
+      quiet = quiet,
+      stan_threads = TRUE
+    )
+  } else {
+    .invoke_cmdstanr_model(
+      stan_file = stan_file,
+      exe_file = exe_file,
+      include_path = include_path,
+      force_recompile = force_recompile,
+      quiet = quiet
+    )
+  }
 }
 
 
@@ -573,22 +658,31 @@
 #' @param init Init specification (function or list).
 #' @param refresh Print frequency.
 #' @param ... Additional backend-specific arguments.
+#' @param threads_per_chain Optional integer thread count per chain.
 #' @return A fitted model object (class depends on backend).
 #' @noRd
 .sample_model <- function(compiled_model, stan_data, backend,
                           chains, iter_warmup, iter_sampling,
                           adapt_delta, max_treedepth,
-                          seed, cores, init, refresh, ...) {
+                          seed, cores, init, refresh, ...,
+                          threads_per_chain = NULL) {
   init <- .seeded_chain_inits(init, chains, seed)
+  effective_threads <- if (!is.null(threads_per_chain) && threads_per_chain > 1L) {
+    as.integer(threads_per_chain)
+  } else {
+    NULL
+  }
   switch(backend,
     rstan = .sample_rstan(compiled_model, stan_data,
                           chains, iter_warmup, iter_sampling,
                           adapt_delta, max_treedepth,
-                          seed, cores, init, refresh, ...),
+                          seed, cores, init, refresh, ...,
+                          threads_per_chain = effective_threads),
     cmdstanr = .sample_cmdstanr(compiled_model, stan_data,
                                 chains, iter_warmup, iter_sampling,
                                 adapt_delta, max_treedepth,
-                                seed, cores, init, refresh, ...)
+                                seed, cores, init, refresh, ...,
+                                threads_per_chain = effective_threads)
   )
 }
 
@@ -621,21 +715,24 @@
 .sample_rstan <- function(compiled_model, stan_data,
                           chains, iter_warmup, iter_sampling,
                           adapt_delta, max_treedepth,
-                          seed, cores, init, refresh, ...) {
+                          seed, cores, init, refresh, ...,
+                          threads_per_chain = NULL) {
   run_sampling <- function(effective_seed) {
-    rstan::sampling(
-      object = compiled_model,
-      data = stan_data,
-      chains = chains,
-      warmup = iter_warmup,
-      iter = iter_warmup + iter_sampling,
-      control = list(adapt_delta = adapt_delta, max_treedepth = max_treedepth),
-      seed = effective_seed,
-      cores = cores,
-      init = init,
-      refresh = refresh,
-      ...
-    )
+    .with_rstan_threads(threads_per_chain, {
+      rstan::sampling(
+        object = compiled_model,
+        data = stan_data,
+        chains = chains,
+        warmup = iter_warmup,
+        iter = iter_warmup + iter_sampling,
+        control = list(adapt_delta = adapt_delta, max_treedepth = max_treedepth),
+        seed = effective_seed,
+        cores = cores,
+        init = init,
+        refresh = refresh,
+        ...
+      )
+    })
   }
 
   if (is.null(seed)) {
@@ -657,8 +754,9 @@
 .sample_cmdstanr <- function(compiled_model, stan_data,
                              chains, iter_warmup, iter_sampling,
                              adapt_delta, max_treedepth,
-                             seed, cores, init, refresh, ...) {
-  fit <- compiled_model$sample(
+                             seed, cores, init, refresh, ...,
+                             threads_per_chain = NULL) {
+  sample_args <- list(
     data = stan_data,
     chains = chains,
     iter_warmup = iter_warmup,
@@ -671,6 +769,10 @@
     refresh = refresh,
     ...
   )
+  if (!is.null(threads_per_chain) && threads_per_chain > 1L) {
+    sample_args$threads_per_chain <- as.integer(threads_per_chain)
+  }
+  fit <- do.call(compiled_model$sample, sample_args)
 
   # Eagerly read the posterior into the R6 object so serialized fits survive
   # after the session tempdir is cleaned up.
@@ -1002,4 +1104,108 @@
     num_divergent = as.integer(num_divergent),
     num_max_treedepth = as.integer(num_max_treedepth)
   )
+}
+
+
+# -- Within-chain threading helpers -------------------------------------------
+
+#' Validate and normalize within-chain parallelization arguments
+#' @noRd
+.resolve_threading_args <- function(threads_per_chain = NULL,
+                                    grainsize = NULL,
+                                    call = caller_env()) {
+  if (!is.null(threads_per_chain)) {
+    threads_per_chain <- .validate_integer_scalar(
+      threads_per_chain, "threads_per_chain", min_val = 1L, call = call
+    )
+  }
+  if (!is.null(grainsize)) {
+    grainsize <- .validate_integer_scalar(
+      grainsize, "grainsize", min_val = 1L, call = call
+    )
+  }
+
+  use_threads <- !is.null(threads_per_chain) && threads_per_chain > 1L
+  if (!use_threads && !is.null(grainsize)) {
+    cli_warn(
+      "{.arg grainsize} is ignored unless {.arg threads_per_chain} > 1."
+    )
+  }
+
+  list(
+    threads_per_chain = threads_per_chain,
+    use_threads = use_threads,
+    grainsize = if (use_threads) as.integer(grainsize %||% 1L) else 0L
+  )
+}
+
+
+#' Shared execution pipeline with optional within-chain threading (`reduce_sum`)
+#'
+#' Mirrors `.execute_stan_fit()` while forwarding `stan_threads` and
+#' `threads_per_chain` to `.compile_model_backend()` and `.sample_model()`.
+#' @noRd
+.execute_threaded_stan_fit <- function(stan_file, stan_data, backend,
+                                       chains, iter_warmup, iter_sampling,
+                                       adapt_delta, max_treedepth,
+                                       seed, cores, init, default_init_fn,
+                                       refresh,
+                                       threads_per_chain = NULL,
+                                       stan_threads = FALSE,
+                                       ..., call = caller_env()) {
+  cores <- .normalize_cores(cores, chains, call = call)
+  compiled <- if (isTRUE(stan_threads)) {
+    .compile_model_backend(
+      stan_file = stan_file,
+      backend = backend,
+      quiet = identical(as.integer(refresh), 0L),
+      stan_threads = TRUE,
+      threads_per_chain = threads_per_chain,
+      call = call
+    )
+  } else {
+    .compile_model_backend(
+      stan_file = stan_file,
+      backend = backend,
+      quiet = identical(as.integer(refresh), 0L),
+      call = call
+    )
+  }
+
+  if (is.null(init)) {
+    init <- default_init_fn
+  }
+
+  sample_call_args <- list(
+    compiled_model = compiled,
+    stan_data = stan_data,
+    backend = backend,
+    chains = chains,
+    iter_warmup = iter_warmup,
+    iter_sampling = iter_sampling,
+    adapt_delta = adapt_delta,
+    max_treedepth = max_treedepth,
+    seed = seed,
+    cores = cores,
+    init = init,
+    refresh = refresh,
+    ...
+  )
+  if (isTRUE(stan_threads)) {
+    sample_call_args$threads_per_chain <- threads_per_chain
+  }
+  fit <- do.call(.sample_model, sample_call_args)
+
+  meta <- list(
+    chains = as.integer(chains),
+    iter_warmup = as.integer(iter_warmup),
+    iter_sampling = as.integer(iter_sampling),
+    adapt_delta = adapt_delta,
+    max_treedepth = as.integer(max_treedepth),
+    seed = if (is.null(seed)) NULL else as.integer(seed),
+    threads_per_chain = if (is.null(threads_per_chain)) 1L else as.integer(threads_per_chain),
+    grainsize = as.integer(stan_data$grainsize %||% 0L)
+  )
+
+  list(fit = fit, meta = meta)
 }

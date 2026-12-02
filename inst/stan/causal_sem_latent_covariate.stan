@@ -2,6 +2,37 @@
 
 functions {
 #include functions/causal_measurement.stan
+
+  real causal_latent_covariate_partial_sum_lpmf(
+    array[] int slice_idx, int start, int end,
+    array[] int group,
+    array[,] int u,
+    vector y,
+    vector latent,
+    vector alpha,
+    vector beta,
+    vector mu_v,
+    vector sigma_v,
+    vector sigma_y,
+    vector lambda,
+    matrix item_sd,
+    vector threshold_1,
+    vector threshold_2,
+    vector threshold_3
+  ) {
+    real lp = 0;
+    int slice_len = end - start + 1;
+    for (k in 1:slice_len) {
+      int i = slice_idx[k];
+      int g = group[i];
+      // The marginal outcome and conditional factor give the same joint density.
+      lp += normal_lpdf(y[i] | alpha[g] + beta[g] * mu_v[g],
+                        hypot(beta[g] * sigma_v[g], sigma_y[g]))
+            + causal_measurement_lpmf(u[i] | latent[i], lambda,
+                item_sd[g], threshold_1, threshold_2, threshold_3);
+    }
+    return lp;
+  }
 }
 
 data {
@@ -24,9 +55,11 @@ data {
   real<lower=0> prior_item_log_sd;
   real<lower=0> prior_lkj_shape;
   int<lower=0, upper=1> prior_only;
+  int<lower=0> grainsize;
 }
 
 transformed data {
+  array[N] int unit_idx = linspaced_int_array(N, 1, N);
   for (i in 1:N) {
     for (j in 1:3) {
       if (u[i, j] > K[j]) {
@@ -89,13 +122,18 @@ model {
   item_sd_treated ~ lognormal(0, prior_item_log_sd);
   latent_raw ~ std_normal();
   if (prior_only == 0) {
-    for (i in 1:N) {
-      int g = group[i];
-      // The marginal outcome and conditional factor give the same joint density.
-      y[i] ~ normal(alpha[g] + beta[g] * mu_v[g],
-                      hypot(beta[g] * sigma_v[g], sigma_y[g]));
-      target += causal_measurement_lpmf(u[i] | latent[i], lambda,
-                    item_sd[g], threshold_1, threshold_2, threshold_3);
+    if (grainsize > 0) {
+      target += reduce_sum(
+        causal_latent_covariate_partial_sum_lpmf, unit_idx, grainsize,
+        group, u, y, latent, alpha, beta, mu_v, sigma_v, sigma_y,
+        lambda, item_sd, threshold_1, threshold_2, threshold_3
+      );
+    } else {
+      target += causal_latent_covariate_partial_sum_lpmf(
+        unit_idx | 1, N,
+        group, u, y, latent, alpha, beta, mu_v, sigma_v, sigma_y,
+        lambda, item_sd, threshold_1, threshold_2, threshold_3
+      );
     }
   }
 }

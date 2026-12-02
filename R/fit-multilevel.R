@@ -48,6 +48,15 @@
 #' @param seed Random seed. When supplied, it seeds both the Stan sampler and
 #'   the default per-chain initial values, so repeated fits are reproducible.
 #' @param cores Number of parallel chains.
+#' @param threads_per_chain Optional positive integer specifying the number of
+#'   threads per chain for within-chain parallel evaluation across units via
+#'   Stan's `reduce_sum()`. Default `NULL` (or `1`) runs each chain on a single
+#'   thread without task-slicing overhead. When `threads_per_chain > 1`,
+#'   `cmdstanr` compiles with `stan_threads = TRUE` and `rstan` scopes
+#'   `rstan::rstan_options(threads_per_chain = ...)` for the fit.
+#' @param grainsize Optional positive integer chunk size for `reduce_sum()`
+#'   when `threads_per_chain > 1`. Default `NULL` uses `1L`, letting the
+#'   underlying thread scheduler choose adaptive chunk sizes automatically.
 #' @param refresh How often to print progress.
 #' @param init Custom init function or `NULL`.
 #' @param stan_file Custom Stan file path or `NULL`.
@@ -96,6 +105,8 @@ dcvar_multilevel <- function(data, vars,
                              max_treedepth = 14,
                              seed = NULL,
                              cores = NULL,
+                             threads_per_chain = NULL,
+                             grainsize = NULL,
                              refresh = 500,
                              init = NULL,
                              stan_file = NULL,
@@ -124,6 +135,7 @@ dcvar_multilevel <- function(data, vars,
   .validate_sampling_args(chains, iter_warmup, iter_sampling,
                           adapt_delta, max_treedepth,
                           seed = seed, refresh = refresh)
+  threading <- .resolve_threading_args(threads_per_chain, grainsize)
 
   stan_data <- prepare_multilevel_data(
     data = data,
@@ -157,6 +169,9 @@ dcvar_multilevel <- function(data, vars,
   } else {
     stan_data
   }
+  if (uses_bundled_stan || threading$use_threads) {
+    exec_stan_data$grainsize <- threading$grainsize
+  }
   default_init <- if (is_tv) {
     \() .init_multilevel_tv_params(2L, N, n_time_obs, margins = margins,
                                    tv_phi = phi_mask, tv_sigma = tv_sigma)
@@ -164,7 +179,7 @@ dcvar_multilevel <- function(data, vars,
     \() .init_multilevel_params(2L, N, margins = margins)
   }
 
-  sampled <- .execute_stan_fit(
+  sampled <- .execute_threaded_stan_fit(
     stan_file = target_stan_file,
     stan_data = exec_stan_data,
     backend = backend,
@@ -178,6 +193,8 @@ dcvar_multilevel <- function(data, vars,
     init = init,
     default_init_fn = default_init,
     refresh = refresh,
+    threads_per_chain = threading$threads_per_chain,
+    stan_threads = threading$use_threads,
     ...
   )
 

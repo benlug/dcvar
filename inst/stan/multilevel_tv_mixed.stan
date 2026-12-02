@@ -8,6 +8,62 @@ functions {
 #include functions/ncp_random_walk.stan
 #include functions/margins.stan
 #include functions/softplus.stan
+
+  real multilevel_tv_mixed_partial_sum_lpmf(
+    array[] int slice_idx, int start, int end,
+    int n_time,
+    array[] matrix y,
+    matrix phi_unit,
+    int tv_phi,
+    matrix phi_dev,
+    array[] int family,
+    vector skew_direction,
+    int tv_sigma,
+    matrix sigma_dev,
+    real barrier_k,
+    vector sigma_eps,
+    vector eta,
+    vector sigma_exp_loc,
+    vector rate_exp_loc,
+    vector xi,
+    vector omega,
+    vector delta,
+    vector alpha,
+    vector mean_gam_loc,
+    vector shape_gam,
+    vector rate_gam_loc,
+    real rho
+  ) {
+    real lp = 0;
+    int slice_len = end - start + 1;
+    for (k in 1:slice_len) {
+      int i = slice_idx[k];
+      for (t in 2:n_time) {
+        int tt = t - 1;
+        matrix[2, 2] Phi_T;
+        row_vector[2] res;
+        vector[2] u;
+        Phi_T[1, 1] = phi_unit[i, 1] + (tv_phi == 1 ? phi_dev[tt, 1] : 0);
+        Phi_T[2, 1] = phi_unit[i, 2] + (tv_phi == 1 ? phi_dev[tt, 2] : 0);
+        Phi_T[1, 2] = phi_unit[i, 3] + (tv_phi == 1 ? phi_dev[tt, 3] : 0);
+        Phi_T[2, 2] = phi_unit[i, 4] + (tv_phi == 1 ? phi_dev[tt, 4] : 0);
+        res = y[i][t] - y[i][t - 1] * Phi_T;
+
+        for (j in 1:2) {
+          vector[2] m_eval = margin_tv_eval(
+            res[j], j, family[j], skew_direction[j],
+            tv_sigma, sigma_dev, tt, barrier_k,
+            sigma_eps, eta, sigma_exp_loc, rate_exp_loc,
+            xi, omega, delta, alpha, mean_gam_loc, shape_gam, rate_gam_loc
+          );
+          lp += m_eval[1];
+          u[j] = m_eval[2];
+        }
+        lp += gaussian_copula_uv_lpdf(u | rho);
+      }
+    }
+    return lp;
+  }
 }
 
 data {
@@ -28,9 +84,11 @@ data {
   real<lower=0> tau_phi_prior;
   real<lower=0> tau_sigma_prior;
   real<lower=0> barrier_k;
+  int<lower=0> grainsize;
 }
 
 transformed data {
+  array[N] int unit_idx = linspaced_int_array(N, 1, N);
   int n_time_eff = n_time - 1;
   int n_phi_tv = 0;
   for (k in 1:4) n_phi_tv += phi_tv_mask[k];
@@ -152,30 +210,22 @@ model {
     }
   }
 
-  for (i in 1:N) {
-    for (t in 2:n_time) {
-      int tt = t - 1;
-      matrix[2, 2] Phi_T;
-      row_vector[2] res;
-      vector[2] u;
-      Phi_T[1, 1] = phi_unit[i, 1] + (tv_phi == 1 ? phi_dev[tt, 1] : 0);
-      Phi_T[2, 1] = phi_unit[i, 2] + (tv_phi == 1 ? phi_dev[tt, 2] : 0);
-      Phi_T[1, 2] = phi_unit[i, 3] + (tv_phi == 1 ? phi_dev[tt, 3] : 0);
-      Phi_T[2, 2] = phi_unit[i, 4] + (tv_phi == 1 ? phi_dev[tt, 4] : 0);
-      res = y[i][t] - y[i][t - 1] * Phi_T;
-
-      for (j in 1:2) {
-        vector[2] m_eval = margin_tv_eval(
-          res[j], j, family[j], skew_direction[j],
-          tv_sigma, sigma_dev, tt, barrier_k,
-          sigma_eps, eta, sigma_exp_loc, rate_exp_loc,
-          xi, omega, delta, alpha, mean_gam_loc, shape_gam, rate_gam_loc
-        );
-        target += m_eval[1];
-        u[j] = m_eval[2];
-      }
-      target += gaussian_copula_uv_lpdf(u | rho);
-    }
+  if (grainsize > 0) {
+    target += reduce_sum(
+      multilevel_tv_mixed_partial_sum_lpmf, unit_idx, grainsize,
+      n_time, y, phi_unit, tv_phi, phi_dev, family, skew_direction,
+      tv_sigma, sigma_dev, barrier_k,
+      sigma_eps, eta, sigma_exp_loc, rate_exp_loc,
+      xi, omega, delta, alpha, mean_gam_loc, shape_gam, rate_gam_loc, rho
+    );
+  } else {
+    target += multilevel_tv_mixed_partial_sum_lpmf(
+      unit_idx | 1, N,
+      n_time, y, phi_unit, tv_phi, phi_dev, family, skew_direction,
+      tv_sigma, sigma_dev, barrier_k,
+      sigma_eps, eta, sigma_exp_loc, rate_exp_loc,
+      xi, omega, delta, alpha, mean_gam_loc, shape_gam, rate_gam_loc, rho
+    );
   }
 }
 

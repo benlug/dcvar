@@ -2,6 +2,59 @@
 
 functions {
 #include functions/causal_measurement.stan
+
+  real causal_latent_mediator_baseline_partial_sum_lpmf(
+    array[] int slice_idx, int start, int end,
+    array[] int group,
+    array[,] int u,
+    vector y,
+    vector m,
+    vector q2,
+    vector latent,
+    matrix mu_q,
+    matrix sigma_q,
+    vector rho_q,
+    array[] matrix L_q,
+    vector alpha_m,
+    matrix B,
+    vector alpha_y,
+    matrix D,
+    vector d,
+    vector sigma_m,
+    vector sigma_y,
+    vector lambda,
+    matrix item_sd,
+    vector threshold_1,
+    vector threshold_2,
+    vector threshold_3
+  ) {
+    real lp = 0;
+    int slice_len = end - start + 1;
+    for (k in 1:slice_len) {
+      int i = slice_idx[k];
+      int g = group[i];
+      // These marginal densities retain the original joint normal model.
+      real factor_mean = mu_q[g, 1] + rho_q[g] * sigma_q[g, 1]
+                           / sigma_q[g, 2] * (q2[i] - mu_q[g, 2]);
+      real factor_sd = sigma_q[g, 1] * L_q[g][2, 2];
+      real m_mean = alpha_m[g] + B[g, 2] * q2[i] + B[g, 1] * factor_mean;
+      real m_sd = hypot(sigma_m[g], B[g, 1] * factor_sd);
+      real y_mean;
+      real y_sd;
+      lp += normal_lpdf(q2[i] | mu_q[g, 2], sigma_q[g, 2])
+            + normal_lpdf(m[i] | m_mean, m_sd);
+      factor_mean += (factor_sd / m_sd) * (B[g, 1] * factor_sd / m_sd)
+                       * (m[i] - m_mean);
+      factor_sd *= sigma_m[g] / m_sd;
+      y_mean = alpha_y[g] + D[g, 2] * q2[i] + d[g] * m[i]
+                 + D[g, 1] * factor_mean;
+      y_sd = hypot(sigma_y[g], D[g, 1] * factor_sd);
+      lp += normal_lpdf(y[i] | y_mean, y_sd)
+            + causal_measurement_lpmf(u[i] | latent[i], lambda,
+                item_sd[g], threshold_1, threshold_2, threshold_3);
+    }
+    return lp;
+  }
 }
 
 data {
@@ -24,9 +77,11 @@ data {
   real<lower=0> prior_item_log_sd;
   real<lower=0> prior_lkj_shape;
   int<lower=0, upper=1> prior_only;
+  int<lower=0> grainsize;
 }
 
 transformed data {
+  array[N] int unit_idx = linspaced_int_array(N, 1, N);
   for (i in 1:N) {
     for (j in 1:3) {
       if (u[i, j] > K[j]) {
@@ -119,29 +174,20 @@ model {
   item_sd_treated ~ lognormal(0, prior_item_log_sd);
   latent_raw ~ std_normal();
   if (prior_only == 0) {
-    for (i in 1:N) {
-      int g = group[i];
-      q2[i] ~ normal(mu_q[g, 2], sigma_q[g, 2]);
-      {
-        // These marginal densities retain the original joint normal model.
-        real factor_mean = mu_q[g, 1] + rho_q[g] * sigma_q[g, 1]
-                             / sigma_q[g, 2] * (q2[i] - mu_q[g, 2]);
-        real factor_sd = sigma_q[g, 1] * L_q[g][2, 2];
-        real m_mean = alpha_m[g] + B[g, 2] * q2[i] + B[g, 1] * factor_mean;
-        real m_sd = hypot(sigma_m[g], B[g, 1] * factor_sd);
-        real y_mean;
-        real y_sd;
-        m[i] ~ normal(m_mean, m_sd);
-        factor_mean += (factor_sd / m_sd) * (B[g, 1] * factor_sd / m_sd)
-                         * (m[i] - m_mean);
-        factor_sd *= sigma_m[g] / m_sd;
-        y_mean = alpha_y[g] + D[g, 2] * q2[i] + d[g] * m[i]
-                   + D[g, 1] * factor_mean;
-        y_sd = hypot(sigma_y[g], D[g, 1] * factor_sd);
-        y[i] ~ normal(y_mean, y_sd);
-      }
-      target += causal_measurement_lpmf(u[i] | latent[i], lambda,
-                    item_sd[g], threshold_1, threshold_2, threshold_3);
+    if (grainsize > 0) {
+      target += reduce_sum(
+        causal_latent_mediator_baseline_partial_sum_lpmf, unit_idx, grainsize,
+        group, u, y, m, q2, latent, mu_q, sigma_q, rho_q, L_q,
+        alpha_m, B, alpha_y, D, d, sigma_m, sigma_y,
+        lambda, item_sd, threshold_1, threshold_2, threshold_3
+      );
+    } else {
+      target += causal_latent_mediator_baseline_partial_sum_lpmf(
+        unit_idx | 1, N,
+        group, u, y, m, q2, latent, mu_q, sigma_q, rho_q, L_q,
+        alpha_m, B, alpha_y, D, d, sigma_m, sigma_y,
+        lambda, item_sd, threshold_1, threshold_2, threshold_3
+      );
     }
   }
 }

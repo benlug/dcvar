@@ -281,7 +281,7 @@
 
   switch(backend,
     rstan = {
-      cache_key <- .rstan_cache_key(stan_hash)
+      cache_key <- .rstan_cache_key(stan_hash, stan_threads = stan_threads)
       mem_key <- .rstan_mem_key(cache_dir, cache_key)
       rds_file <- .rstan_cache_path(cache_dir, cache_key)
       exists(mem_key, envir = .rstan_model_cache, inherits = FALSE) ||
@@ -520,12 +520,18 @@
                            force_recompile, quiet,
                            stan_threads = FALSE,
                            threads_per_chain = NULL) {
-  # StanHeaders always compiles rstan models with -DSTAN_THREADS; thread count
-  # is controlled at runtime via STAN_NUM_THREADS / rstan_options(), so a single
-  # ABI-salted DSO serves both single-threaded and multi-threaded runs.
-  cache_key <- .rstan_cache_key(stan_hash)
+  # rstan::stanc() emits #define RSTAN_THREADING and init_threadpool_tbb() only
+  # when rstan_options("threads_per_chain") > 1L at compile time, and
+  # init_threadpool_tbb() initializes a static tbb::global_control from
+  # STAN_NUM_THREADS at dyn.load() (@mk_cppmodule) time.
+  cache_key <- .rstan_cache_key(stan_hash, stan_threads = stan_threads)
   mem_key <- .rstan_mem_key(cache_dir, cache_key)
   rds_file <- .rstan_cache_path(cache_dir, cache_key)
+  compile_threads <- if (isTRUE(stan_threads)) {
+    max(2L, as.integer(threads_per_chain %||% 2L))
+  } else {
+    NULL
+  }
 
   if (!force_recompile && exists(mem_key, envir = .rstan_model_cache, inherits = FALSE)) {
     cached_mem <- get(mem_key, envir = .rstan_model_cache, inherits = FALSE)
@@ -544,7 +550,10 @@
     if (inherits(cached_model, "stanmodel")) {
       dso_ok <- if (isS4(cached_model)) {
         tryCatch({
-          suppressWarnings(cached_model@mk_cppmodule(cached_model))
+          .with_rstan_threads(
+            compile_threads,
+            suppressWarnings(cached_model@mk_cppmodule(cached_model))
+          )
           TRUE
         }, error = function(e) FALSE)
       } else {
@@ -560,11 +569,6 @@
   }
 
   .compile_cache_state$last_hit <- FALSE
-  compile_threads <- if (isTRUE(stan_threads)) {
-    max(2L, as.integer(threads_per_chain %||% 2L))
-  } else {
-    NULL
-  }
   compile_call <- function() {
     .with_rstan_threads(compile_threads, .invoke_rstan_stan_model(stan_file, include_path))
   }

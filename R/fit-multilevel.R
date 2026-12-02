@@ -169,7 +169,9 @@ dcvar_multilevel <- function(data, vars,
   } else {
     stan_data
   }
-  exec_stan_data$grainsize <- threading$grainsize
+  if (uses_bundled_stan || threading$use_threads) {
+    exec_stan_data$grainsize <- threading$grainsize
+  }
   default_init <- if (is_tv) {
     \() .init_multilevel_tv_params(2L, N, n_time_obs, margins = margins,
                                    tv_phi = phi_mask, tv_sigma = tv_sigma)

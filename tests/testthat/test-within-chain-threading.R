@@ -248,6 +248,24 @@ test_that("dcvar_multilevel() and dcvar_causal_sem() plumb threading args cleanl
   expect_identical(fit_ml2$meta$threads_per_chain, 2L)
   expect_identical(fit_ml2$meta$grainsize, 1L)
 
+  # Custom non-bundled stan_file omits grainsize unless threads_per_chain > 1
+  custom_sf <- tempfile(fileext = ".stan")
+  writeLines("data { int<lower=1> N; } parameters { real x; } model { x ~ std_normal(); }", custom_sf)
+  on.exit(unlink(custom_sf), add = TRUE)
+
+  dcvar_multilevel(
+    sim_ml$data, vars = c("y1", "y2"), stan_file = custom_sf,
+    chains = 1, iter_warmup = 10, iter_sampling = 10, refresh = 0
+  )
+  expect_false("grainsize" %in% names(seen_sample$stan_data))
+
+  dcvar_multilevel(
+    sim_ml$data, vars = c("y1", "y2"), stan_file = custom_sf,
+    threads_per_chain = 2,
+    chains = 1, iter_warmup = 10, iter_sampling = 10, refresh = 0
+  )
+  expect_identical(seen_sample$stan_data$grainsize, 1L)
+
   # Validation error surfaces from public entry points
   expect_error(
     dcvar_multilevel(sim_ml$data, vars = c("y1", "y2"), threads_per_chain = 0),
@@ -318,6 +336,110 @@ test_that(".compile_cmdstanr() and .sample_cmdstanr() forward stan_threads and t
     threads_per_chain = 4L
   )
   expect_identical(recorded_sample_args$threads_per_chain, 4L)
+})
+
+test_that(".compile_rstan() isolates threaded .rds entries and scopes STAN_NUM_THREADS during compile and L2 @mk_cppmodule", {
+  old_mem <- as.list(.rstan_model_cache, all.names = TRUE)
+  old_env <- Sys.getenv("STAN_NUM_THREADS", unset = NA_character_)
+  old_opt <- rstan::rstan_options("threads_per_chain")
+  on.exit({
+    rm(list = ls(envir = .rstan_model_cache, all.names = TRUE), envir = .rstan_model_cache)
+    for (nm in names(old_mem)) assign(nm, old_mem[[nm]], envir = .rstan_model_cache)
+    rstan::rstan_options(threads_per_chain = old_opt)
+    if (is.na(old_env)) {
+      Sys.unsetenv("STAN_NUM_THREADS")
+    } else {
+      Sys.setenv(STAN_NUM_THREADS = old_env)
+    }
+  }, add = TRUE)
+
+  rm(list = ls(envir = .rstan_model_cache, all.names = TRUE), envir = .rstan_model_cache)
+  rstan::rstan_options(threads_per_chain = 1L)
+  Sys.unsetenv("STAN_NUM_THREADS")
+
+  tmp_dir <- tempfile("dcvar-rstan-thread-cache-")
+  dir.create(tmp_dir)
+  stan_file <- file.path(tmp_dir, "mini.stan")
+  writeLines("parameters { real y; } model { y ~ std_normal(); }", stan_file)
+  on.exit(unlink(tmp_dir, recursive = TRUE), add = TRUE)
+
+  compile_events <- list()
+  testthat::local_mocked_bindings(
+    .invoke_rstan_stan_model = function(stan_file, include_path) {
+      compile_events[[length(compile_events) + 1L]] <<- list(
+        opt = rstan::rstan_options("threads_per_chain"),
+        env = Sys.getenv("STAN_NUM_THREADS", unset = NA_character_)
+      )
+      structure(list(tag = paste0("call-", length(compile_events))), class = "stanmodel")
+    },
+    .package = "dcvar"
+  )
+
+  # 1. Non-threaded compile -> 1st .rds entry, single-threaded options
+  m_single <- .compile_model_backend(
+    stan_file, backend = "rstan", cache_dir = tmp_dir,
+    stan_threads = FALSE, quiet = TRUE
+  )
+  expect_length(compile_events, 1L)
+  expect_identical(compile_events[[1L]]$opt, 1L)
+  expect_true(is.na(compile_events[[1L]]$env))
+  expect_true(.is_stan_file_cached(stan_file, "rstan", tmp_dir, stan_threads = FALSE))
+  expect_false(.is_stan_file_cached(stan_file, "rstan", tmp_dir, stan_threads = TRUE))
+
+  # 2. Threaded compile -> distinct 2nd .rds entry with threads_per_chain == 2L
+  m_threaded <- .compile_model_backend(
+    stan_file, backend = "rstan", cache_dir = tmp_dir,
+    stan_threads = TRUE, threads_per_chain = 2L, quiet = TRUE
+  )
+  expect_length(compile_events, 2L)
+  expect_identical(compile_events[[2L]]$opt, 2L)
+  expect_identical(compile_events[[2L]]$env, "2")
+  expect_false(identical(m_single$tag, m_threaded$tag))
+  expect_true(.is_stan_file_cached(stan_file, "rstan", tmp_dir, stan_threads = TRUE))
+  expect_length(list.files(tmp_dir, pattern = "_rstan\\.rds$"), 2L)
+
+  # Caller session state restored after compile
+  expect_identical(rstan::rstan_options("threads_per_chain"), 1L)
+  expect_true(is.na(Sys.getenv("STAN_NUM_THREADS", unset = NA_character_)))
+
+  # 3. L2 .rds reload sets STAN_NUM_THREADS during S4 @mk_cppmodule (dyn.load TBB init)
+  include_path <- .stan_include_paths(
+    stan_file,
+    system.file("stan", package = "dcvar", mustWork = TRUE)
+  )
+  stan_hash <- .stan_cache_fingerprint(stan_file, include_path)
+  threaded_key <- .rstan_cache_key(stan_hash, stan_threads = TRUE)
+  threaded_rds <- .rstan_cache_path(tmp_dir, threaded_key)
+
+  record_file <- file.path(tmp_dir, "dso_load_state.rds")
+  s4_threaded <- methods::new(
+    "stanmodel",
+    mk_cppmodule = bquote(function(object) {
+      saveRDS(
+        list(
+          opt = rstan::rstan_options("threads_per_chain"),
+          env = Sys.getenv("STAN_NUM_THREADS", unset = NA_character_)
+        ),
+        .(record_file)
+      )
+      TRUE
+    }) |> eval(envir = baseenv())
+  )
+  saveRDS(s4_threaded, threaded_rds)
+  rm(list = ls(envir = .rstan_model_cache, all.names = TRUE), envir = .rstan_model_cache)
+
+  reloaded <- .compile_model_backend(
+    stan_file, backend = "rstan", cache_dir = tmp_dir,
+    stan_threads = TRUE, threads_per_chain = 3L, quiet = TRUE
+  )
+  expect_s4_class(reloaded, "stanmodel")
+  expect_true(.compile_cache_state$last_hit)
+  expect_true(file.exists(record_file))
+  dso_load_state <- readRDS(record_file)
+  expect_identical(dso_load_state$opt, 3L)
+  expect_identical(dso_load_state$env, "3")
+  expect_identical(rstan::rstan_options("threads_per_chain"), 1L)
+  expect_true(is.na(Sys.getenv("STAN_NUM_THREADS", unset = NA_character_)))
 })
 
 test_that("content-addressed cmdstanr cache treats restored older mtime binaries as hits and refreshes mtime", {
@@ -499,6 +621,10 @@ test_that("dcvar_multilevel() and dcvar_causal_sem() sample cleanly with threads
 
   pre_opt <- rstan::rstan_options("threads_per_chain")
   pre_env <- Sys.getenv("STAN_NUM_THREADS", unset = NA_character_)
+  on.exit({
+    expect_identical(rstan::rstan_options("threads_per_chain"), pre_opt)
+    expect_identical(Sys.getenv("STAN_NUM_THREADS", unset = NA_character_), pre_env)
+  }, add = TRUE)
 
   sim_ml <- simulate_dcvar_multilevel(N = 4, n_time = 6, seed = 701)
   fit_ml <- suppressWarnings(dcvar_multilevel(
@@ -512,6 +638,8 @@ test_that("dcvar_multilevel() and dcvar_causal_sem() sample cleanly with threads
   expect_identical(fit_ml$meta$threads_per_chain, 2L)
   expect_identical(fit_ml$meta$grainsize, 1L)
   expect_true(all(is.finite(unlist(coef(fit_ml)))))
+
+  skip_if_not_slow()
 
   fit_ml_tv <- suppressWarnings(dcvar_multilevel(
     sim_ml$data, vars = c("y1", "y2"),
@@ -537,10 +665,6 @@ test_that("dcvar_multilevel() and dcvar_causal_sem() sample cleanly with threads
   expect_identical(fit_c$sampling$grainsize, 1L)
   expect_true(all(is.finite(coef(fit_c))))
   expect_true(all(is.finite(causal_effects(fit_c)$mean)))
-
-  # Session thread state restored cleanly after all fits
-  expect_identical(rstan::rstan_options("threads_per_chain"), pre_opt)
-  expect_identical(Sys.getenv("STAN_NUM_THREADS", unset = NA_character_), pre_env)
 })
 
 test_that("dcvar_multilevel() compiles with stan_threads and samples via cmdstanr", {

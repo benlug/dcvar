@@ -136,7 +136,7 @@ applicability_check <- function(fit, reference = NULL, atom_tol = 0.05,
   zv <- vapply(seq_len(D), function(d) isTRUE(stats::sd(Y[, d]) == 0), logical(1))
   Ylag <- Y[-n, , drop = FALSE]; Ycur <- Y[-1, , drop = FALSE]
   ols_self <- vapply(seq_len(D), function(d) {
-    unname(stats::coef(stats::lm(Ycur[, d] ~ Ylag))[1L + d])
+    unname(stats::lm.fit(x = cbind(rep.int(1, nrow(Ylag)), Ylag), y = Ycur[, d])$coefficients[1L + d])
   }, numeric(1))
   self_from <- function(phi_df) vapply(seq_len(D), function(d) {
     row <- phi_df[phi_df$variable == sprintf("Phi[%d,%d]", d, d), , drop = FALSE]
@@ -227,7 +227,7 @@ applicability_check <- function(fit, reference = NULL, atom_tol = 0.05,
         if (conv_bad) "the sampler shows convergence problems (divergences or elevated Rhat)"
       )
       sprintf(
-        "Mixed signals (%s). Inspect the fit before trusting the flexible-margin dynamics: check the slant, divergences, and the posterior-predictive fraction at the bound, and consider reading the dynamics from a normal margin or modelling the boundedness with a censored latent VAR.",
+        "Mixed signals (%s). Inspect the fit before trusting the flexible-margin dynamics: check the slant, divergences, and the posterior-predictive fraction at the bound, and consider reading the dynamics from a normal margin or modeling the boundedness with a censored latent VAR.",
         paste(sig, collapse = "; ")
       )
     }

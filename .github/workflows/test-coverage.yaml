@@ -1,0 +1,98 @@
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '_pkgdown.yml'
+      - 'vignettes/dcvar-walkthrough.qmd'
+      - '.github/workflows/pkgdown.yaml'
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - '_pkgdown.yml'
+      - 'vignettes/dcvar-walkthrough.qmd'
+      - '.github/workflows/pkgdown.yaml'
+  workflow_dispatch:
+
+name: test-coverage
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-coverage:
+    runs-on: ubuntu-latest
+
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      R_KEEP_PKG_SOURCE: yes
+      NOT_CRAN: 'true'
+      DCVAR_SKIP_STAN_TESTS: 'true'
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: r-lib/actions/setup-pandoc@v2
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      # Pin CRAN StanHeaders/rstan versions for consistency with R-CMD-check.yaml
+      # (DESCRIPTION's Additional_repositories exposes higher-versioned r-universe
+      # dev builds that fail against CRAN's RcppEigen on Linux).
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          dependencies: 'NA'
+          extra-packages: |
+            any::BH
+            cran::RcppEigen
+            StanHeaders@2.32.10
+            rstan@2.32.7
+            any::covr
+            any::xml2
+            any::testthat
+            any::knitr
+            any::rmarkdown
+            any::tibble
+            any::sn
+            local::.
+
+      - name: Run unit test coverage
+        run: |
+          cov <- covr::package_coverage(quiet = FALSE)
+          print(cov)
+
+          cov_summary <- covr::coverage_to_list(cov)
+          file_cov <- sort(cov_summary$filecoverage)
+          md_lines <- c(
+            sprintf("## Unit Test Coverage: %.2f%%", cov_summary$totalcoverage),
+            "",
+            "Fast unit-test coverage (`DCVAR_SKIP_STAN_TESTS=true`; Stan sampling tests excluded).",
+            "",
+            "| File | Coverage |",
+            "| :--- | ---: |",
+            sprintf("| `%s` | %.2f%% |", names(file_cov), unname(file_cov))
+          )
+          cat("\n", paste(md_lines, collapse = "\n"), "\n", sep = "")
+
+          summary_path <- Sys.getenv("GITHUB_STEP_SUMMARY")
+          if (nzchar(summary_path)) {
+            cat(paste(md_lines, collapse = "\n"), "\n", file = summary_path, append = TRUE)
+          }
+
+          covr::to_cobertura(cov, filename = "cobertura.xml")
+        shell: Rscript {0}
+
+      - name: Upload coverage to Codecov
+        if: env.CODECOV_TOKEN != ''
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+        uses: codecov/codecov-action@v7
+        with:
+          files: ./cobertura.xml
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false

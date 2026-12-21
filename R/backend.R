@@ -586,11 +586,80 @@
 }
 
 
+#' Atomically place a freshly compiled CmdStan executable at exe_file
+#' @noRd
+.install_cmdstanr_exe_atomic <- function(built_exe, exe_file) {
+  cache_dir <- dirname(exe_file)
+  if (!dir.exists(cache_dir)) {
+    dir.create(cache_dir, recursive = TRUE, showWarnings = FALSE)
+  }
+  hash_prefix <- sub("_.*$", "", basename(exe_file))
+  tmp_exe <- tempfile(
+    pattern = paste0(hash_prefix, "_"),
+    tmpdir = cache_dir,
+    fileext = ".tmp"
+  )
+  on.exit({
+    if (file.exists(tmp_exe)) {
+      tryCatch(unlink(tmp_exe), error = \(e) NULL)
+    }
+  }, add = TRUE)
+
+  if (!file.copy(built_exe, tmp_exe, overwrite = TRUE, copy.mode = TRUE)) {
+    cli_abort("Failed to copy compiled CmdStan executable to {.file {exe_file}}.")
+  }
+  if (.Platform$OS.type != "windows") {
+    tryCatch(Sys.chmod(tmp_exe, mode = "0755"), error = \(e) NULL)
+  }
+  if (!file.rename(tmp_exe, exe_file)) {
+    if (!file.copy(tmp_exe, exe_file, overwrite = TRUE, copy.mode = TRUE)) {
+      cli_abort("Failed to install compiled CmdStan executable at {.file {exe_file}}.")
+    }
+  }
+  invisible(exe_file)
+}
+
+
 #' Invoke cmdstanr::cmdstan_model (internal seam for testing)
 #' @noRd
 .invoke_cmdstanr_model <- function(stan_file, exe_file, include_path,
                                    force_recompile, quiet,
                                    stan_threads = FALSE) {
+  # cmdstanr >= 1.0.0 forbids passing both stan_file and exe_file to
+  # cmdstan_model(). Reuse an existing cached executable via exe_file alone,
+  # or build into a temporary directory with compile_stan_file() and place the
+  # binary at exe_file.
+  if ("compile_stan_file" %in% getNamespaceExports("cmdstanr")) {
+    if (!isTRUE(force_recompile) && file.exists(exe_file)) {
+      adopted <- tryCatch(
+        cmdstanr::cmdstan_model(exe_file = exe_file),
+        error = \(e) NULL
+      )
+      if (!is.null(adopted)) {
+        return(adopted)
+      }
+      tryCatch(unlink(exe_file), error = \(e) NULL)
+      .compile_cache_state$last_hit <- FALSE
+    }
+
+    build_dir <- tempfile("dcvar-cmdstan-build-")
+    dir.create(build_dir, recursive = TRUE, showWarnings = FALSE)
+    on.exit(unlink(build_dir, recursive = TRUE), add = TRUE)
+
+    cpp_options <- if (isTRUE(stan_threads)) list(stan_threads = TRUE) else NULL
+    compile_fn <- getExportedValue("cmdstanr", "compile_stan_file")
+    built_exe <- compile_fn(
+      stan_file = stan_file,
+      dir = build_dir,
+      include_paths = include_path,
+      cpp_options = cpp_options,
+      force_recompile = TRUE,
+      quiet = quiet
+    )
+    .install_cmdstanr_exe_atomic(built_exe, exe_file)
+    return(cmdstanr::cmdstan_model(exe_file = exe_file))
+  }
+
   cpp_options <- if (isTRUE(stan_threads)) list(stan_threads = TRUE) else list()
   cmdstanr::cmdstan_model(
     stan_file = stan_file,

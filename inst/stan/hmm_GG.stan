@@ -107,7 +107,7 @@ generated quantities {
   vector[n_time_eff] rho_hmm;
   vector[n_time_eff] log_lik;
   matrix[n_time_eff, D] eps_rep;
-  vector[D] sigma_gam = mean_gam / sqrt(shape_gam);
+  vector[D] sigma_gam = mean_gam * inv_sqrt(shape_gam);
 
   gamma = hmm_state_posteriors(log_alpha, obs_ll, log_A, n_time_eff, K);
   viterbi_state = hmm_viterbi(obs_ll, log_A, log_pi0, n_time_eff, K);
@@ -118,7 +118,7 @@ generated quantities {
     vector[0] empty_vec;
     for (t in 1:n_time_eff) {
       vector[K] gt = to_vector(gamma[t, ]);
-      int k_rep = categorical_rng(gt / sum(gt));
+      int k_rep = categorical_rng(gt * inv(sum(gt)));
       eps_rep[t, ] = gaussian_copula_const_eps_rep_rng(
         rho_state[k_rep], D, gamma_fams, skew_direction,
         empty_vec, empty_vec, empty_vec

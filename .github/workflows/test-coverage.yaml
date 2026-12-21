@@ -41,17 +41,16 @@ jobs:
         with:
           use-public-rspm: true
 
-      # Pin CRAN StanHeaders/rstan versions for consistency with R-CMD-check.yaml
-      # (DESCRIPTION's Additional_repositories exposes higher-versioned r-universe
-      # dev builds that fail against CRAN's RcppEigen on Linux).
+      # Resolve the Stan/Eigen stack together from CRAN for consistency with
+      # R-CMD-check.yaml so RcppEigen, StanHeaders, and rstan stay compatible.
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           dependencies: 'NA'
           extra-packages: |
             any::BH
             cran::RcppEigen
-            StanHeaders@2.32.10
-            rstan@2.32.7
+            cran::StanHeaders
+            cran::rstan
             any::covr
             any::xml2
             any::testthat

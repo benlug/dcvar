@@ -746,6 +746,37 @@ test_that("dcvar_compile() supports cmdstanr cache tracking and validates inputs
   expect_error(dcvar_compile("constant", quiet = NA), "quiet")
 })
 
+test_that(".install_cmdstanr_exe_atomic() installs and overwrites cached executables cleanly", {
+  tmp_root <- tempfile("dcvar-atomic-exe-")
+  src_dir <- file.path(tmp_root, "build")
+  cache_dir <- file.path(tmp_root, "cache")
+  dir.create(src_dir, recursive = TRUE)
+  on.exit(unlink(tmp_root, recursive = TRUE), add = TRUE)
+
+  built_1 <- file.path(src_dir, "model_v1")
+  built_2 <- file.path(src_dir, "model_v2")
+  writeLines("binary-v1", built_1)
+  writeLines("binary-v2", built_2)
+
+  exe_file <- .compiled_exe_path(
+    cache_dir,
+    .cmdstanr_cache_key("0123456789abcdef0123456789abcdef", cmdstan_ver = "2.40.0")
+  )
+
+  # Creates cache_dir on demand and leaves no .tmp artifacts behind
+  out_1 <- .install_cmdstanr_exe_atomic(built_1, exe_file)
+  expect_identical(out_1, exe_file)
+  expect_true(file.exists(exe_file))
+  expect_equal(readLines(exe_file), "binary-v1")
+  expect_equal(list.files(cache_dir, all.files = TRUE, no.. = TRUE), basename(exe_file))
+  expect_true(.is_dcvar_cache_file(exe_file))
+
+  # Overwriting an existing cached executable replaces its contents cleanly
+  .install_cmdstanr_exe_atomic(built_2, exe_file)
+  expect_equal(readLines(exe_file), "binary-v2")
+  expect_equal(list.files(cache_dir, all.files = TRUE, no.. = TRUE), basename(exe_file))
+})
+
 
 # -- dcvar_clear_cache() ------------------------------------------------------
 

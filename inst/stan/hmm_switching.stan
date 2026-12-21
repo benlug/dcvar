@@ -186,7 +186,7 @@ generated quantities {
 
   for (t in 1:n_time_eff) {
     vector[K] gt = to_vector(gamma[t, ]);
-    int k = categorical_rng(gt / sum(gt));
+    int k = categorical_rng(gt * inv(sum(gt)));
     int mk = switch_margins ? k : 1;
     vector[D] skew_k;
     for (d in 1:D) skew_k[d] = skew_direction[k, d];

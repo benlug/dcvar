@@ -187,7 +187,7 @@ generated quantities {
 
     for (t in 1:n_time_eff) {
       vector[K] gt = to_vector(gamma[t, ]);
-      int k_rep = categorical_rng(gt / sum(gt));
+      int k_rep = categorical_rng(gt * inv(sum(gt)));
       eps_rep[t, ] = gaussian_copula_const_eps_rep_rng(
         rho_state[k_rep], D, family, skew_direction,
         sigma_eps, sigma_exp_loc, rate_exp_loc
